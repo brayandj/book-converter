@@ -1,6 +1,9 @@
 __pycache__/
 *.pyc
-.pyo
+*.pyo
 .venv/
 venv/
 *.log
+*.pdf
+*.docx
+*.zip
