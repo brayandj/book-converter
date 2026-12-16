@@ -7,3 +7,8 @@ venv/
 *.pdf
 *.docx
 *.zip
+*.mp3
+audio/
+output/
+__pycache__/
+*.pyc

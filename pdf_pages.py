@@ -45,12 +45,12 @@ class PageStartBuilder:
     def _figure_tops(self, figures, placed_labels):
         tops = {}
         for figure in figures:
-            if figure.label not in placed_labels:
+            if figure.file_label not in placed_labels:
                 continue
             for part in figure.parts:
                 known = tops.get(part.page_index)
                 if known is None or part.region.y0 < known[0]:
-                    tops[part.page_index] = (part.region.y0, figure.label)
+                    tops[part.page_index] = (part.region.y0, figure.file_label)
         return tops
 
     def _body_candidates(self, page):

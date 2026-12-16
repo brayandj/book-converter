@@ -4,6 +4,7 @@ from dataclasses import dataclass
 CONTINUATION_AFTER_BRACE = re.compile(r"(else|catch|finally|while)\b|[,;).\]]")
 COMMENT_RESUME = re.compile(r"\s(?=@[A-Z]\w*|(?:public|private|protected)\s)")
 ANNOTATION_NAME = re.compile(r"@\w+(?:\.\w+)*")
+DECLARATION_START = re.compile(r"(?:public|private|protected|static|final|abstract|class|interface|enum|@[A-Z])\b")
 MAX_COMMENT_WORDS_BEFORE_RESUME = 5
 
 
@@ -58,6 +59,8 @@ class _Scanner:
         elif char == ")":
             self._parentheses = max(0, self._parentheses - 1)
             self._take(1)
+            if self._parentheses == 0 and self._buffer_parentheses > 0 and self._declaration_follows():
+                self._flush()
         elif self._parentheses > 0:
             self._take(1)
         elif char == ";":
@@ -69,6 +72,9 @@ class _Scanner:
             self._close_brace()
         else:
             self._take(1)
+
+    def _declaration_follows(self):
+        return bool(DECLARATION_START.match(self._text[self._position:].lstrip()))
 
     def _take(self, length):
         chunk = self._text[self._position:self._position + length]

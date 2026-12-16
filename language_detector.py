@@ -7,6 +7,8 @@ CONSOLE_START = re.compile(
 )
 SHELL_STARTS = ("mvn ", "$ ", "curl ", "java -jar", "git ")
 JAVA_PUNCTUATION = set(";{}=@(")
+JSON_KEY = re.compile(r'^\s*"[^"]*"\s*:')
+JSON_START = ("{", "[")
 
 
 def detect_language(lines):
@@ -19,7 +21,7 @@ def detect_language(lines):
         return "sql"
     if first.startswith(("http://", "https://")):
         return "text"
-    if first.startswith("{") and '"' in first:
+    if (first.startswith(JSON_START) or JSON_KEY.match(first)) and any(re.search(r'"\s*:', line) for line in lines):
         return "json"
     if first.startswith(SHELL_STARTS):
         return "bash"

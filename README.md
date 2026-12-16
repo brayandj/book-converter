@@ -37,3 +37,28 @@ python -m pip install lxml python-docx
 
 python convert_book.py "path/to/book.docx" "path/to/output_dir"
 ```
+
+---
+
+## Updates (Dec 2025)
+
+- Added dehyphenator.py and front_pages.py (cover/title pages and hyphen repair).
+- Improved figure extraction (pdf_figures.py, figure_replacer.py): 209 figures, including appendices, repeated numbers, and footnotes.
+- Fixed merged Java lines and mislabeled JSON blocks.
+
+## Audiobook generator (audiobook/)
+
+Generates one MP3 per chapter skipping code blocks, page markers and images using edge-tts (requires internet).
+
+Install:
+    python -m pip install edge-tts
+
+Test text output first:
+    python audiobook/generar_audio.py "path/to/Spring Start Here" --capitulo 09 --solo-texto
+
+Generate audio for one chapter:
+    python audiobook/generar_audio.py "path/to/Spring Start Here" --capitulo 09
+
+Options:
+- --solo-texto: write only the text that would be spoken.
+- --incrustar: embed an audio player at the start of each chapter.
