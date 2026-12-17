@@ -1,0 +1,58 @@
+.spring-audio-host {
+  position: relative;
+}
+
+.spring-audio-bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + var(--spring-audio-bottom-offset, 12px));
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+}
+
+.spring-audio-bar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 6px;
+  border-radius: 10px;
+  box-shadow: none;
+  font-size: var(--font-ui-smaller);
+}
+
+.spring-audio-bar input[type="range"] {
+  flex: 1;
+  min-width: 50px;
+}
+
+.spring-audio-time {
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.spring-audio-host.spring-audio-active .markdown-preview-sizer {
+  padding-bottom: 140px !important;
+}
+
+.spring-audio-dim :is(p, li, blockquote, h1, h2, h3, h4, h5, h6, td, th) {
+  color: var(--text-faint);
+  transition: color 0.25s ease;
+}
+
+::highlight(spring-audio-current) {
+  color: var(--text-normal);
+  background-color: var(--text-highlight-bg);
+}

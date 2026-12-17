@@ -1,5 +1,6 @@
 import html
 import re
+from dataclasses import dataclass
 
 FENCE = "```"
 PAGE_HEADING = re.compile(r"^###### Página \d+$")
@@ -15,8 +16,24 @@ EMPHASIS = re.compile(r"\*\*|__|`|(?<!\w)\*|\*(?!\w)|(?<!\w)_|_(?!\w)")
 ESCAPED_CHARACTER = re.compile(r"\\([\\`*_{}\[\]()#+\-.!<>|])")
 SPACES = re.compile(r"\s+")
 RULE = re.compile(r"^-{3,}$")
-MAXIMUM_CHUNK_LENGTH = 2500
+TABLE_SEPARATOR_CELL = re.compile(r"^[-: ]*$")
 SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
+MAXIMUM_CHUNK_LENGTH = 2500
+
+
+@dataclass(frozen=True)
+class SpokenParagraph:
+    text: str
+    line: int
+
+
+@dataclass(frozen=True)
+class Chunk:
+    paragraphs: tuple
+
+    @property
+    def text(self):
+        return "\n".join(paragraph.text for paragraph in self.paragraphs)
 
 
 class SpeechTextBuilder:
@@ -28,10 +45,10 @@ class SpeechTextBuilder:
         spoken = []
         inside_code = False
         inside_table = False
-        for line in lines:
+        for number, line in enumerate(lines):
             if line.startswith(FENCE):
                 if not inside_code:
-                    spoken.append(self._code_announcement)
+                    spoken.append(SpokenParagraph(self._code_announcement, number))
                 inside_code = not inside_code
             elif inside_code:
                 continue
@@ -42,39 +59,55 @@ class SpeechTextBuilder:
             else:
                 text = self._speakable(line)
                 if text:
-                    spoken.append(text)
+                    spoken.append(SpokenParagraph(text, number))
         return spoken
 
     def chunks(self, paragraphs):
         chunks = []
-        current = ""
+        current = []
+        length = 0
         for paragraph in paragraphs:
             for piece in self._pieces(paragraph):
-                if current and len(current) + len(piece) + 1 > MAXIMUM_CHUNK_LENGTH:
-                    chunks.append(current)
-                    current = ""
-                current = f"{current}\n{piece}" if current else piece
+                if current and length + len(piece.text) + 1 > MAXIMUM_CHUNK_LENGTH:
+                    chunks.append(Chunk(tuple(current)))
+                    current = []
+                    length = 0
+                current.append(piece)
+                length += len(piece.text) + 1
         if current:
-            chunks.append(current)
+            chunks.append(Chunk(tuple(current)))
         return chunks
 
     def _pieces(self, paragraph):
-        if len(paragraph) <= MAXIMUM_CHUNK_LENGTH:
+        if len(paragraph.text) <= MAXIMUM_CHUNK_LENGTH:
             return [paragraph]
         pieces = []
         current = ""
-        for sentence in SENTENCE_END.split(paragraph):
+        for sentence in SENTENCE_END.split(paragraph.text):
             if current and len(current) + len(sentence) + 1 > MAXIMUM_CHUNK_LENGTH:
-                pieces.append(current)
+                pieces.append(SpokenParagraph(current, paragraph.line))
                 current = ""
             current = f"{current} {sentence}".strip()
-        return pieces + [current] if current else pieces
+        if current:
+            pieces.append(SpokenParagraph(current, paragraph.line))
+        return pieces
+
+    def _table_row_as_text(self, line):
+        stripped = line.strip()
+        if not stripped.startswith("|"):
+            return line
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        if all(TABLE_SEPARATOR_CELL.match(cell) for cell in cells):
+            return ""
+        return ", ".join(cell for cell in cells if cell)
 
     def _speakable(self, line):
         if not line.strip() or PAGE_HEADING.match(line) or NAVIGATION_LINE.match(line) or RULE.match(line.strip()):
             return ""
         heading = HEADING.match(line)
-        text = heading.group(1) if heading else line
+        text = heading.group(1) if heading else self._table_row_as_text(line)
+        if not text.strip():
+            return ""
         text = IMAGE.sub("", text)
         text = WIKILINK.sub(lambda match: match.group(2) or match.group(1), text)
         text = MARKDOWN_LINK.sub(r"\1", text)

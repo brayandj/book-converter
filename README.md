@@ -1,64 +1,66 @@
-# Book Converter (DOCX/PDF → Markdown for Obsidian)
+# book-converter
 
-Set of Python and Lua scripts to convert technical programming books (Word .docx / PDF) into clean GitHub-Flavored Markdown with reconstructed code blocks, language detection, chapter splitting and extracted images.
+Converts a technical book (Word + PDF) into an Obsidian vault: one note per chapter, syntax-highlighted code blocks, figures cropped from the PDF, printed page numbers as headings, and optional audio with sentence-level timings.
 
-Built primarily to transform Spring Start Here into a structured Obsidian vault, but reusable for other technical books with monospace code blocks and Listing X.Y markers.
-
-## Pipeline
-
-1. *DOCX preparation (docx_preparer.py)*
-   - Unzips the .docx and edits word/document.xml and word/styles.xml.
-   - Detects code paragraphs by monospace font ratio (Courier New) and excludes headings / Listing X.Y titles.
-   - Groups contiguous code paragraphs, preserves/moves bold callout notes, marks inline code and removes unreliable Word indentation.
-2. *Code reconstruction (code_block_formatter.py)*
-   - Detects language via language_detector.py (java, xml, html, sql, properties, json, bash, text).
-   - Splits merged Java lines and rebuilds indentation by braces/parentheses (java_line_splitter.py).
-   - Re-indents XML/HTML (markup_indenter.py).
-   - Normalizes typographic characters (NBSP, smart quotes, tabs).
-3. *Pandoc + Lua filter (convert_book.py, code_blocks.lua)*
-   - Runs Pandoc (docx → gfm, --wrap=none, --extract-media).
-   - Merges split code spans/blocks, applies ###lang: markers into fenced code blocks, and emphasizes Listing X.Y titles.
-   - Removes anchor spans and temporary files.
-4. *PDF / post-processing helpers*
-   - pdf_blocks.py, pdf_figures.py, pdf_pages.py
-   - chapter_splitter.py, chapter_titles.py, figure_replacer.py, page_marker_inserter.py, text_normalization.py
+The source book files are not part of this repository, and the generated notes should stay in a private repository.
 
 ## Requirements
 
 - Python 3.10+
-- Pandoc 3.x
-- Python packages: lxml, python-docx (and any additional ones used by the PDF helpers)
+- [pandoc](https://pandoc.org/installing.html) available in `PATH`
+- `pip install -r requirements.txt`
 
-## Usage
+## Convert the book
 
-```bash
-pandoc --version
-python -m pip install lxml python-docx
-
-python convert_book.py "path/to/book.docx" "path/to/output_dir"
+```
+python convert_book.py "book.docx" "book.pdf" "output_dir"
 ```
 
----
+The Word file provides the text and code (monospace runs become fenced blocks, split by Java and XML structure). The PDF provides the cover, figures, and printed page numbers.
 
-## Updates (Dec 2025)
+Output:
 
-- Added dehyphenator.py and front_pages.py (cover/title pages and hyphen repair).
-- Improved figure extraction (pdf_figures.py, figure_replacer.py): 209 figures, including appendices, repeated numbers, and footnotes.
-- Fixed merged Java lines and mislabeled JSON blocks.
+- `00 Inicio.md`: index with links to every note
+- `01 Portada y contenido.md`, one note per chapter, `Apéndices`, `Índice alfabético`, each with previous/next links
+- `imagenes/figuras/`: one image per figure, plus the cover pages
 
-## Audiobook generator (audiobook/)
+Page numbers are `###### Página N` headings, so they appear in the Obsidian outline and can be linked as `[[Note#Página 185]]`.
 
-Generates one MP3 per chapter skipping code blocks, page markers and images using edge-tts (requires internet).
+## Audio with synchronized highlighting
 
-Install:
-    python -m pip install edge-tts
+```
+cd audiobook
+pip install -r requirements.txt
+python generar_audio.py "path/to/vault" --capitulo 09
+```
 
-Test text output first:
-    python audiobook/generar_audio.py "path/to/Spring Start Here" --capitulo 09 --solo-texto
+For each chapter note it writes, inside `<vault>/audio/`:
 
-Generate audio for one chapter:
-    python audiobook/generar_audio.py "path/to/Spring Start Here" --capitulo 09
+- `<note>.mp3`: the narration (code, images, and page numbers are not read)
+- `<note>.timing.json`: start/end time, text, and source line of every sentence
+- `<note>.srt`: the same sentences as subtitles, usable by any SRT-aware player
 
-Options:
-- --solo-texto: write only the text that would be spoken.
-- --incrustar: embed an audio player at the start of each chapter.
+It uses `edge-tts` (Microsoft neural voices, no API key). Timings come from the service's sentence boundaries; if a voice returns none, they are estimated from text length. Use `--solo-texto` to inspect what would be read.
+
+MP3 files are ignored by Git. Copy them to each device by hand.
+
+## Obsidian plugin: Spring Audio Follow
+
+Folder: `obsidian-plugin/spring-audio-follow`. Copy it to `<vault>/.obsidian/plugins/` and enable it under Community plugins.
+
+When a note has `audio/<note>.mp3` and `audio/<note>.timing.json`, a player bar appears in Reading view. While it plays, the sentence being read is highlighted, the rest of the text is dimmed, and the note scrolls to follow it. A double tap on a sentence jumps the audio there. The last position of each chapter is remembered per device.
+
+Limits: Reading view only; highlighting needs the CSS Custom Highlight API (Chromium 105+, Safari 17.2+, so iOS 17.2+).
+
+## Tests
+
+```
+python -m unittest discover -s audiobook/tests
+
+cd obsidian-plugin/tests
+npm install
+python make_synthetic_timing.py "path/to/vault" timing
+NOTES_FOLDER="path/to/vault" npm test
+```
+
+The plugin tests run against the real notes in a simulated browser and check that each spoken sentence is found in the rendered note, that the highlighted range matches the sentence, and that tap-to-seek, scrolling, and cleanup work.

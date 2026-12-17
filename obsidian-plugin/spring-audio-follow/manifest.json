@@ -1,0 +1,9 @@
+{
+  "id": "spring-audio-follow",
+  "name": "Spring Audio Follow",
+  "version": "0.1.0",
+  "minAppVersion": "1.4.0",
+  "description": "Reproduce el MP3 de un capítulo y resalta, atenúa el resto y desplaza la nota a la frase que está sonando.",
+  "author": "Bryan",
+  "isDesktopOnly": false
+}

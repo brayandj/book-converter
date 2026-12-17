@@ -10,5 +10,5 @@ venv/
 *.mp3
 audio/
 output/
-__pycache__/
-*.pyc
+node_modules/
+obsidian-plugin/tests/timing/

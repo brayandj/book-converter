@@ -1,0 +1,11 @@
+{
+  "name": "spring-audio-follow-tests",
+  "private": true,
+  "scripts": {
+    "test": "node alignment.test.js && node session.smoke.test.js"
+  },
+  "devDependencies": {
+    "jsdom": "^26.0.0",
+    "markdown-it": "^14.1.0"
+  }
+}
