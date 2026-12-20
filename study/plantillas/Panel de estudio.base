@@ -1,0 +1,14 @@
+filters:
+  and:
+    - file.inFolder("Estudio/Conceptos")
+views:
+  - type: table
+    name: Conceptos por estado
+    groupBy:
+      property: note.estado
+      direction: ASC
+    order:
+      - file.name
+      - note.capitulo
+      - note.dominio
+      - note.estado

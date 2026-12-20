@@ -1,0 +1,734 @@
+import argparse
+import hashlib
+import html
+import json
+import os
+import re
+import sys
+import time
+import unicodedata
+import urllib.error
+import urllib.request
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+HIGHLIGHTS_FILE = "Subrayados.json"
+CARDS_FOLDER = "tarjetas"
+STATE_FILE = "estado.json"
+PROMPT_FILE = Path(__file__).with_name("prompt_tarjetas.md")
+OPENAI_URL = "https://api.openai.com/v1/chat/completions"
+ANKI_URL = "http://127.0.0.1:8765"
+ANKI_API_VERSION = 6
+STATE_VERSION = 1
+DEFAULT_BATCH_SIZE = 20
+MAXIMUM_CARDS_PER_HIGHLIGHT = 3
+FRONT_LENGTH = (8, 350)
+BACK_LENGTH = (1, 600)
+MINIMUM_LEAK_LENGTH = 15
+MAXIMUM_CLOZES = 3
+MAXIMUM_TOPIC_TAGS = 3
+MAXIMUM_SECTION_TAG = 40
+CHARACTERS_PER_TOKEN = 4
+RETRYABLE_STATUS = (429, 500, 502, 503, 504)
+RETRIES = 4
+CLOZE = re.compile(r"\{\{c\d+::.+?\}\}")
+CHAPTER = re.compile(r"Cap (\d+)")
+LEADING_NUMBER = re.compile(r"^\d+\s+")
+SECTION_MARKER = re.compile(r"^## (SYSTEM|USER)\s*$", re.MULTILINE)
+SPACES = re.compile(r"\s+")
+INLINE_SPACES = re.compile(r"[ \t]+")
+INLINE_CODE = re.compile(r"`([^`]+)`")
+PENDING = "pending"
+SENT = "sent"
+DUPLICATE = "duplicate"
+FAILED = "failed"
+GENERATED = "generated"
+SKIPPED = "skipped"
+
+CARD_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["cards", "skipped"],
+    "properties": {
+        "cards": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["highlight_id", "type", "front", "back", "tags"],
+                "properties": {
+                    "highlight_id": {"type": "string"},
+                    "type": {"type": "string", "enum": ["basic", "cloze"]},
+                    "front": {"type": "string"},
+                    "back": {"type": "string"},
+                    "tags": {"type": "array", "items": {"type": "string"}},
+                },
+            },
+        },
+        "skipped": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["highlight_id", "reason"],
+                "properties": {"highlight_id": {"type": "string"}, "reason": {"type": "string"}},
+            },
+        },
+    },
+}
+
+
+class LlmError(RuntimeError):
+    pass
+
+
+class AnkiError(RuntimeError):
+    pass
+
+
+class AnkiConnectionError(AnkiError):
+    pass
+
+
+class CardRejected(ValueError):
+    pass
+
+
+class TransportError(RuntimeError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def normalize(text):
+    return SPACES.sub(" ", text.lower()).strip()
+
+
+def slugify(text):
+    folded = unicodedata.normalize("NFKD", text).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-")
+
+
+def short_note(note):
+    chapter = CHAPTER.search(note)
+    if chapter:
+        return f"Cap {chapter.group(1)}"
+    return LEADING_NUMBER.sub("", note)[:30]
+
+
+@dataclass(frozen=True)
+class SourceHighlight:
+    id: str
+    note: str
+    page: int
+    section: str
+    text: str
+    context: str
+
+    @classmethod
+    def from_json(cls, data):
+        return cls(data["id"], data["note"], data["page"], data["section"], data["text"], data["context"])
+
+    def for_prompt(self):
+        return {"id": self.id, "page": self.page, "section": self.section, "text": self.text, "context": self.context}
+
+
+@dataclass(frozen=True)
+class Card:
+    id: str
+    type: str
+    front: str
+    back: str
+    tags: tuple
+    highlight_id: str
+    note: str
+    page: int
+    section: str
+    source_highlight: str
+
+    @classmethod
+    def from_json(cls, data):
+        return cls(**{**data, "tags": tuple(data["tags"])})
+
+    def to_json(self):
+        return {**asdict(self), "tags": list(self.tags)}
+
+
+@dataclass(frozen=True)
+class CardDraft:
+    type: str
+    front: str
+    back: str
+    tags: tuple
+
+
+def load_highlights(path):
+    data = json.loads(path.read_text(encoding="utf8"))
+    if data.get("version") != 1:
+        raise ValueError(f"Formato de subrayados desconocido en {path}")
+    return [SourceHighlight.from_json(item) for item in data["highlights"]]
+
+
+class StateStore:
+    def __init__(self, path):
+        self._path = path
+        empty = {"version": STATE_VERSION, "highlights": {}, "cards": {}}
+        self._data = json.loads(path.read_text(encoding="utf8")) if path.exists() else empty
+
+    def highlight_status(self, highlight_id):
+        entry = self._data["highlights"].get(highlight_id)
+        return entry["status"] if entry else None
+
+    def mark_highlight(self, highlight_id, status, reason=""):
+        self._data["highlights"][highlight_id] = {"status": status, "reason": reason}
+
+    def card_status(self, card_id):
+        entry = self._data["cards"].get(card_id)
+        return entry["status"] if entry else None
+
+    def register_card(self, card_id):
+        self._data["cards"].setdefault(card_id, {"status": PENDING, "nid": None, "error": ""})
+
+    def mark_card(self, card_id, status, nid=None, error=""):
+        self._data["cards"][card_id] = {"status": status, "nid": nid, "error": error}
+
+    def forget_card(self, card_id):
+        self._data["cards"].pop(card_id, None)
+
+    def card_counts(self):
+        counts = {}
+        for entry in self._data["cards"].values():
+            counts[entry["status"]] = counts.get(entry["status"], 0) + 1
+        return counts
+
+    def save(self):
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = self._path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(self._data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf8")
+        temporary.replace(self._path)
+
+
+class CardStaging:
+    def __init__(self, study_folder):
+        self._folder = study_folder / CARDS_FOLDER
+
+    def load(self, note):
+        path = self._folder / f"{note}.json"
+        if not path.exists():
+            return []
+        return [Card.from_json(item) for item in json.loads(path.read_text(encoding="utf8"))["cards"]]
+
+    def save(self, note, cards):
+        self._folder.mkdir(parents=True, exist_ok=True)
+        payload = {"version": 1, "note": note, "cards": [card.to_json() for card in cards]}
+        (self._folder / f"{note}.json").write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+
+    def notes(self):
+        return sorted(path.stem for path in self._folder.glob("*.json")) if self._folder.exists() else []
+
+
+class PromptTemplate:
+    def __init__(self, text):
+        parts = SECTION_MARKER.split(text)
+        self._sections = {parts[index]: parts[index + 1].strip() for index in range(1, len(parts) - 1, 2)}
+        if "SYSTEM" not in self._sections or "USER" not in self._sections:
+            raise ValueError("El prompt debe tener las secciones '## SYSTEM' y '## USER'")
+
+    @classmethod
+    def from_file(cls, path=PROMPT_FILE):
+        return cls(path.read_text(encoding="utf8"))
+
+    def system(self, language):
+        return self._sections["SYSTEM"].replace("{{idioma}}", language)
+
+    def user(self, book, chapter, language, highlights):
+        items = ",\n".join(json.dumps(highlight.for_prompt(), ensure_ascii=False) for highlight in highlights)
+        values = {"{{libro}}": book, "{{capitulo}}": chapter, "{{idioma}}": language, "{{subrayados}}": f"[\n{items}\n]"}
+        text = self._sections["USER"]
+        for placeholder, value in values.items():
+            text = text.replace(placeholder, value)
+        return text
+
+
+class UrllibTransport:
+    def post_json(self, url, payload, headers=None, timeout=120):
+        request = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf8"),
+            headers={"Content-Type": "application/json", **(headers or {})},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                return json.loads(response.read().decode("utf8"))
+        except urllib.error.HTTPError as error:
+            raise TransportError(error.code, error.read().decode("utf8", "replace")) from error
+        except urllib.error.URLError as error:
+            raise TransportError(None, str(error.reason)) from error
+
+
+class OpenAiClient:
+    def __init__(self, transport, api_key, model, sleep=time.sleep):
+        self._transport = transport
+        self._api_key = api_key
+        self._model = model
+        self._sleep = sleep
+
+    def complete(self, system, user):
+        payload = {
+            "model": self._model,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            "response_format": {"type": "json_schema", "json_schema": {"name": "tarjetas_anki", "strict": True, "schema": CARD_SCHEMA}},
+        }
+        response = self._post_with_retries(payload)
+        choice = response["choices"][0]
+        message = choice["message"]
+        if message.get("refusal"):
+            raise LlmError(f"El modelo rechazó la petición: {message['refusal']}")
+        if choice.get("finish_reason") == "length":
+            raise LlmError("La respuesta se truncó; usa un --lote más pequeño")
+        try:
+            return json.loads(message["content"])
+        except (TypeError, json.JSONDecodeError) as error:
+            raise LlmError(f"La respuesta no es JSON válido: {error}") from error
+
+    def _post_with_retries(self, payload):
+        headers = {"Authorization": f"Bearer {self._api_key}"}
+        for attempt in range(1, RETRIES + 1):
+            try:
+                return self._transport.post_json(OPENAI_URL, payload, headers)
+            except TransportError as error:
+                retryable = error.status is None or error.status in RETRYABLE_STATUS
+                if not retryable or attempt == RETRIES:
+                    raise LlmError(f"Error de la API de OpenAI ({error.status}): {str(error)[:300]}") from error
+                self._sleep(2**attempt)
+
+
+class TagBuilder:
+    def __init__(self, book_tag):
+        self._book_tag = book_tag
+
+    def base_tags(self, highlight):
+        tags = [self._book_tag, self._chapter_tag(highlight.note)]
+        if highlight.page:
+            tags.append(f"pagina-{highlight.page}")
+        section = slugify(highlight.section)[:MAXIMUM_SECTION_TAG].strip("-")
+        if section:
+            tags.append(f"sec-{section}")
+        return tags
+
+    def topic_tags(self, raw_tags):
+        topics = [slugify(str(tag)) for tag in raw_tags or []]
+        return [tag for tag in topics if tag][:MAXIMUM_TOPIC_TAGS]
+
+    def _chapter_tag(self, note):
+        chapter = CHAPTER.search(note)
+        return f"cap-{chapter.group(1)}" if chapter else slugify(LEADING_NUMBER.sub("", note))
+
+
+class CardValidator:
+    def validate(self, raw, known_ids, tags):
+        if raw.get("highlight_id") not in known_ids:
+            raise CardRejected("highlight_id desconocido")
+        card_type = raw.get("type")
+        if card_type not in ("basic", "cloze"):
+            raise CardRejected(f"tipo no válido: {card_type}")
+        front = self._clean(raw.get("front"))
+        back = self._clean(raw.get("back"))
+        self._check_length("front", front, FRONT_LENGTH)
+        if card_type == "basic":
+            self._check_length("back", back, BACK_LENGTH)
+            self._check_basic(front, back)
+        else:
+            self._check_cloze(front, back)
+        return CardDraft(card_type, front, back, tuple(tags.topic_tags(raw.get("tags"))))
+
+    def _clean(self, value):
+        if not isinstance(value, str):
+            raise CardRejected("campo de texto ausente")
+        return INLINE_SPACES.sub(" ", value).strip()
+
+    def _check_length(self, name, value, bounds):
+        if not bounds[0] <= len(value) <= bounds[1]:
+            raise CardRejected(f"{name} fuera de rango ({len(value)} caracteres)")
+
+    def _check_basic(self, front, back):
+        if normalize(front) == normalize(back):
+            raise CardRejected("front y back son iguales")
+        if len(normalize(back)) >= MINIMUM_LEAK_LENGTH and normalize(back) in normalize(front):
+            raise CardRejected("la respuesta está dentro de la pregunta")
+
+    def _check_cloze(self, front, back):
+        clozes = CLOZE.findall(front)
+        if not clozes:
+            raise CardRejected("cloze sin {{c1::...}}")
+        if len(clozes) > MAXIMUM_CLOZES:
+            raise CardRejected("demasiados huecos cloze")
+        if len(back) > BACK_LENGTH[1]:
+            raise CardRejected("back demasiado largo")
+
+
+@dataclass(frozen=True)
+class GenerationOptions:
+    book: str = "Spring Start Here"
+    book_tag: str = "spring-start-here"
+    language: str = "English"
+    batch_size: int = DEFAULT_BATCH_SIZE
+    regenerate: bool = False
+    chapter: str = ""
+    limit: int = 0
+    dry_run: bool = False
+
+
+@dataclass
+class GenerationReport:
+    selected: int = 0
+    batches: int = 0
+    cards: int = 0
+    skipped: int = 0
+    unanswered: int = 0
+    rejected: list = field(default_factory=list)
+    prompt_characters: int = 0
+
+    @property
+    def estimated_tokens(self):
+        return self.prompt_characters // CHARACTERS_PER_TOKEN
+
+
+class CardGenerator:
+    def __init__(self, llm, template, state, staging, options):
+        self._llm = llm
+        self._template = template
+        self._state = state
+        self._staging = staging
+        self._options = options
+        self._validator = CardValidator()
+        self._tags = TagBuilder(options.book_tag)
+
+    def run(self, highlights):
+        report = GenerationReport()
+        selected = self._select(highlights)
+        report.selected = len(selected)
+        for note, group in self._group_by_note(selected):
+            staged = self._staging.load(note)
+            for start in range(0, len(group), self._options.batch_size):
+                batch = group[start:start + self._options.batch_size]
+                report.batches += 1
+                system = self._template.system(self._options.language)
+                user = self._template.user(self._options.book, note, self._options.language, batch)
+                report.prompt_characters += len(system) + len(user)
+                if self._options.dry_run:
+                    continue
+                response = self._llm.complete(system, user)
+                staged = self._apply(response, batch, self._without_pending(staged, batch), report)
+                self._staging.save(note, staged)
+                self._state.save()
+        return report
+
+    def _select(self, highlights):
+        selected = [item for item in highlights if item.note.startswith(self._options.chapter)]
+        if not self._options.regenerate:
+            selected = [item for item in selected if self._state.highlight_status(item.id) is None]
+        return selected[: self._options.limit] if self._options.limit else selected
+
+    def _group_by_note(self, highlights):
+        groups = {}
+        for item in highlights:
+            groups.setdefault(item.note, []).append(item)
+        return groups.items()
+
+    def _without_pending(self, staged, batch):
+        if not self._options.regenerate:
+            return staged
+        ids = {item.id for item in batch}
+        kept = []
+        for card in staged:
+            if card.highlight_id in ids and self._state.card_status(card.id) == PENDING:
+                self._state.forget_card(card.id)
+            else:
+                kept.append(card)
+        return kept
+
+    def _apply(self, response, batch, staged, report):
+        by_id = {item.id: item for item in batch}
+        fronts = {normalize(card.front) for card in staged}
+        per_highlight = {}
+        staged = list(staged)
+        for raw in response.get("cards", []):
+            highlight = by_id.get(raw.get("highlight_id"))
+            try:
+                draft = self._validator.validate(raw, by_id, self._tags)
+                self._check_novelty(draft, highlight, fronts, per_highlight)
+            except CardRejected as error:
+                report.rejected.append(str(error))
+                continue
+            card = self._build(draft, highlight)
+            staged.append(card)
+            fronts.add(normalize(card.front))
+            per_highlight[highlight.id] = per_highlight.get(highlight.id, 0) + 1
+            self._state.register_card(card.id)
+            report.cards += 1
+        self._record_outcomes(response, batch, per_highlight, report)
+        return staged
+
+    def _check_novelty(self, draft, highlight, fronts, per_highlight):
+        if normalize(draft.front) in fronts:
+            raise CardRejected("tarjeta repetida")
+        if per_highlight.get(highlight.id, 0) >= MAXIMUM_CARDS_PER_HIGHLIGHT:
+            raise CardRejected("demasiadas tarjetas para un subrayado")
+
+    def _build(self, draft, highlight):
+        identifier = hashlib.sha1(f"{highlight.id}\u001f{draft.type}\u001f{normalize(draft.front)}".encode("utf8")).hexdigest()[:12]
+        tags = list(dict.fromkeys(self._tags.base_tags(highlight) + list(draft.tags)))
+        return Card(identifier, draft.type, draft.front, draft.back, tuple(tags), highlight.id, highlight.note, highlight.page, highlight.section, highlight.text)
+
+    def _record_outcomes(self, response, batch, per_highlight, report):
+        reasons = {item.get("highlight_id"): str(item.get("reason", "")) for item in response.get("skipped", [])}
+        for highlight in batch:
+            if per_highlight.get(highlight.id):
+                self._state.mark_highlight(highlight.id, GENERATED)
+            elif highlight.id in reasons:
+                self._state.mark_highlight(highlight.id, SKIPPED, reasons[highlight.id])
+                report.skipped += 1
+            else:
+                report.unanswered += 1
+
+
+@dataclass(frozen=True)
+class AnkiModels:
+    basic_name: str = "Basic"
+    basic_fields: tuple = ("Front", "Back")
+    cloze_name: str = "Cloze"
+    cloze_fields: tuple = ("Text", "Back Extra")
+
+
+class AnkiClient:
+    def __init__(self, transport, url=ANKI_URL, key=None):
+        self._transport = transport
+        self._url = url
+        self._key = key
+
+    def invoke(self, action, **params):
+        payload = {"action": action, "version": ANKI_API_VERSION, "params": params}
+        if self._key:
+            payload["key"] = self._key
+        try:
+            response = self._transport.post_json(self._url, payload, timeout=30)
+        except TransportError as error:
+            raise AnkiConnectionError(f"No se pudo conectar con Anki en {self._url}. Abre Anki con AnkiConnect instalado. Detalle: {error}") from error
+        if response.get("error"):
+            raise AnkiError(str(response["error"]))
+        return response.get("result")
+
+
+class CardFormatter:
+    def __init__(self, book):
+        self._book = book
+
+    def rich(self, text):
+        escaped = html.escape(text, quote=False)
+        return INLINE_CODE.sub(r"<code>\1</code>", escaped).replace("\n", "<br>")
+
+    def source(self, card):
+        label = f"{self._book} · {short_note(card.note)}" + (f" · p. {card.page}" if card.page else "")
+        return f"<small>{html.escape(label, quote=False)}</small>"
+
+    def fields(self, card, models):
+        source = self.source(card)
+        if card.type == "cloze":
+            names = models.cloze_fields
+            extra = self.rich(card.back)
+            return {names[0]: self.rich(card.front), names[1]: f"{extra}<br><br>{source}" if extra else source}
+        names = models.basic_fields
+        return {names[0]: self.rich(card.front), names[1]: f"{self.rich(card.back)}<br><br>{source}"}
+
+
+@dataclass
+class SendReport:
+    sent: int = 0
+    duplicates: int = 0
+    failed: list = field(default_factory=list)
+
+
+class AnkiSender:
+    def __init__(self, client, formatter, state):
+        self._client = client
+        self._formatter = formatter
+        self._state = state
+
+    def send(self, cards, deck, models):
+        report = SendReport()
+        pending = [card for card in cards if self._state.card_status(card.id) in (PENDING, FAILED)]
+        if not pending:
+            return report
+        self._client.invoke("createDeck", deck=deck)
+        for card in pending:
+            try:
+                note_id = self._client.invoke("addNote", note=self._note(card, deck, models))
+            except AnkiConnectionError:
+                raise
+            except AnkiError as error:
+                self._record_error(card, str(error), report)
+                continue
+            self._state.mark_card(card.id, SENT, nid=note_id)
+            report.sent += 1
+            self._state.save()
+        self._state.save()
+        return report
+
+    def _note(self, card, deck, models):
+        model_name = models.cloze_name if card.type == "cloze" else models.basic_name
+        return {
+            "deckName": deck,
+            "modelName": model_name,
+            "fields": self._formatter.fields(card, models),
+            "options": {"allowDuplicate": False, "duplicateScope": "deck"},
+            "tags": list(card.tags),
+        }
+
+    def _record_error(self, card, message, report):
+        if "duplicate" in message.lower():
+            self._state.mark_card(card.id, DUPLICATE, error=message)
+            report.duplicates += 1
+        else:
+            self._state.mark_card(card.id, FAILED, error=message)
+            report.failed.append((card.front[:60], message))
+
+
+class AnkiVerifier:
+    def __init__(self, client):
+        self._client = client
+
+    def problems(self, models):
+        found = []
+        version = self._client.invoke("version")
+        if version < ANKI_API_VERSION:
+            found.append(f"AnkiConnect responde con API {version}; se necesita {ANKI_API_VERSION} o superior")
+        available = self._client.invoke("modelNames")
+        for name, fields in ((models.basic_name, models.basic_fields), (models.cloze_name, models.cloze_fields)):
+            if name not in available:
+                found.append(f"No existe el tipo de nota '{name}'. Tipos disponibles: {', '.join(available)}")
+                continue
+            present = self._client.invoke("modelFieldNames", modelName=name)
+            missing = [field_name for field_name in fields if field_name not in present]
+            if missing:
+                found.append(f"El tipo '{name}' no tiene los campos {missing}. Campos: {present}")
+        return found
+
+
+class StudySummary:
+    def render(self, highlights, state, staging):
+        processed = sum(1 for item in highlights if state.highlight_status(item.id))
+        counts = state.card_counts()
+        lines = [
+            f"Subrayados: {len(highlights)} | procesados: {processed} | pendientes: {len(highlights) - processed}",
+            "Tarjetas: " + (", ".join(f"{name}={number}" for name, number in sorted(counts.items())) or "ninguna"),
+            "",
+            "Por nota (subrayados / procesados / tarjetas en preparación):",
+        ]
+        notes = {}
+        for item in highlights:
+            row = notes.setdefault(item.note, [0, 0])
+            row[0] += 1
+            row[1] += 1 if state.highlight_status(item.id) else 0
+        for note, (total, done) in notes.items():
+            lines.append(f"  {note[:48]:48} {total:4} / {done:4} / {len(staging.load(note)):4}")
+        return "\n".join(lines)
+
+
+def parse_fields(text):
+    return tuple(part.strip() for part in text.split(",") if part.strip())
+
+
+def models_from(options):
+    return AnkiModels(options.modelo_basica, parse_fields(options.campos_basica), options.modelo_cloze, parse_fields(options.campos_cloze))
+
+
+def anki_arguments():
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument("--anki-url", default=ANKI_URL)
+    parent.add_argument("--anki-key", default=os.environ.get("ANKI_CONNECT_KEY"))
+    parent.add_argument("--modelo-basica", default="Basic")
+    parent.add_argument("--campos-basica", default="Front,Back")
+    parent.add_argument("--modelo-cloze", default="Cloze")
+    parent.add_argument("--campos-cloze", default="Text,Back Extra")
+    return parent
+
+
+def build_parser():
+    study = argparse.ArgumentParser(add_help=False)
+    study.add_argument("--estudio", type=Path, required=True, help="Carpeta de estudio con Subrayados.json")
+    parser = argparse.ArgumentParser(description="Genera tarjetas Anki desde los subrayados y las envía a AnkiConnect")
+    commands = parser.add_subparsers(dest="comando", required=True)
+    generate = commands.add_parser("generar", parents=[study], help="Crea tarjetas con el LLM y las deja en preparación")
+    generate.add_argument("--modelo", default=os.environ.get("OPENAI_MODEL"), help="Modelo de OpenAI (o variable OPENAI_MODEL)")
+    generate.add_argument("--libro", default="Spring Start Here")
+    generate.add_argument("--etiqueta", default="spring-start-here")
+    generate.add_argument("--idioma", default="English")
+    generate.add_argument("--capitulo", default="", help="Prefijo del nombre de la nota, por ejemplo 09")
+    generate.add_argument("--lote", type=int, default=DEFAULT_BATCH_SIZE)
+    generate.add_argument("--limite", type=int, default=0, help="Máximo de subrayados a procesar en esta ejecución")
+    generate.add_argument("--regenerar", action="store_true")
+    generate.add_argument("--dry-run", action="store_true", help="Muestra cuánto se enviaría sin llamar a la API")
+    send = commands.add_parser("enviar", parents=[study, anki_arguments()], help="Envía las tarjetas en preparación a Anki")
+    send.add_argument("--mazo", default="Spring Start Here")
+    send.add_argument("--libro", default="Spring Start Here")
+    send.add_argument("--capitulo", default="")
+    commands.add_parser("verificar", parents=[anki_arguments()], help="Comprueba la conexión y los tipos de nota de Anki")
+    commands.add_parser("resumen", parents=[study], help="Muestra el avance")
+    return parser
+
+
+def run_generate(options, transport):
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not options.dry_run and (not api_key or not options.modelo):
+        raise SystemExit("Define la variable OPENAI_API_KEY y el modelo (--modelo o OPENAI_MODEL)")
+    highlights = load_highlights(options.estudio / HIGHLIGHTS_FILE)
+    state = StateStore(options.estudio / STATE_FILE)
+    generator_options = GenerationOptions(options.libro, options.etiqueta, options.idioma, options.lote, options.regenerar, options.capitulo, options.limite, options.dry_run)
+    llm = OpenAiClient(transport, api_key, options.modelo)
+    report = CardGenerator(llm, PromptTemplate.from_file(), state, CardStaging(options.estudio), generator_options).run(highlights)
+    print(f"Subrayados seleccionados: {report.selected} | lotes: {report.batches} | tarjetas nuevas: {report.cards} | omitidos: {report.skipped} | sin respuesta: {report.unanswered}")
+    print(f"Tamaño enviado al modelo: ~{report.estimated_tokens} tokens de entrada")
+    for reason in sorted(set(report.rejected)):
+        print(f"  rechazada ({report.rejected.count(reason)}): {reason}")
+
+
+def run_send(options, transport):
+    state = StateStore(options.estudio / STATE_FILE)
+    staging = CardStaging(options.estudio)
+    cards = [card for note in staging.notes() if note.startswith(options.capitulo) for card in staging.load(note)]
+    sender = AnkiSender(AnkiClient(transport, options.anki_url, options.anki_key), CardFormatter(options.libro), state)
+    report = sender.send(cards, options.mazo, models_from(options))
+    print(f"Enviadas: {report.sent} | duplicadas: {report.duplicates} | con error: {len(report.failed)}")
+    for front, message in report.failed:
+        print(f"  error en '{front}': {message}")
+
+
+def run_verify(options, transport):
+    problems = AnkiVerifier(AnkiClient(transport, options.anki_url, options.anki_key)).problems(models_from(options))
+    print("Anki listo para recibir tarjetas." if not problems else "\n".join(problems))
+    return 0 if not problems else 1
+
+
+def main(argv=None, transport=None):
+    options = build_parser().parse_args(argv)
+    transport = transport or UrllibTransport()
+    try:
+        if options.comando == "generar":
+            run_generate(options, transport)
+        elif options.comando == "enviar":
+            run_send(options, transport)
+        elif options.comando == "verificar":
+            return run_verify(options, transport)
+        else:
+            highlights = load_highlights(options.estudio / HIGHLIGHTS_FILE)
+            print(StudySummary().render(highlights, StateStore(options.estudio / STATE_FILE), CardStaging(options.estudio)))
+    except (LlmError, AnkiError) as error:
+        print(f"Error: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
