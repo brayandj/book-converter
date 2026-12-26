@@ -297,6 +297,13 @@ class FormatterTests(unittest.TestCase):
         self.assertIn("P%C3%A1gina%20186", fields["Back"])
         self.assertIn(">Spring Start Here · Cap 08 · p. 186</a>", fields["Back"])
 
+    def test_source_links_to_the_highlight_block_when_the_anchor_exists(self):
+        formatter = gt.CardFormatter("Spring Start Here", "spring-notes")
+        card = gt.Card("c1", "basic", "What does `@Bean` do?", "It registers a bean.", ("cap-08",), "h1", NOTE, 186, "Sec", "src", "h1")
+        fields = formatter.fields(card, self.models)
+        self.assertIn("%23%5Eh1", fields["Back"])
+        self.assertNotIn("P%C3%A1gina%20186", fields["Back"])
+
     def test_custom_field_names_are_used(self):
         models = gt.AnkiModels("Básico", ("Anverso", "Reverso"), "Cloze", ("Texto", "Extra"))
         self.assertEqual(sorted(self.formatter.fields(make_card(), models)), ["Anverso", "Reverso"])

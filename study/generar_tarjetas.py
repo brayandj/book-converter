@@ -125,10 +125,11 @@ class SourceHighlight:
     section: str
     text: str
     context: str
+    block: str = ""
 
     @classmethod
     def from_json(cls, data):
-        return cls(data["id"], data["note"], data["page"], data["section"], data["text"], data["context"])
+        return cls(data["id"], data["note"], data["page"], data["section"], data["text"], data["context"], data.get("block", ""))
 
     def for_prompt(self):
         return {"id": self.id, "page": self.page, "section": self.section, "text": self.text, "context": self.context}
@@ -146,6 +147,7 @@ class Card:
     page: int
     section: str
     source_highlight: str
+    block: str = ""
 
     @classmethod
     def from_json(cls, data):
@@ -481,7 +483,7 @@ class CardGenerator:
     def _build(self, draft, highlight):
         identifier = hashlib.sha1(f"{highlight.id}\u001f{draft.type}\u001f{normalize(draft.front)}".encode("utf8")).hexdigest()[:12]
         tags = list(dict.fromkeys(self._tags.base_tags(highlight) + list(draft.tags)))
-        return Card(identifier, draft.type, draft.front, draft.back, tuple(tags), highlight.id, highlight.note, highlight.page, highlight.section, highlight.text)
+        return Card(identifier, draft.type, draft.front, draft.back, tuple(tags), highlight.id, highlight.note, highlight.page, highlight.section, highlight.text, highlight.block)
 
     def _record_outcomes(self, response, batch, per_highlight, report):
         reasons = {item.get("highlight_id"): str(item.get("reason", "")) for item in response.get("skipped", [])}
@@ -536,7 +538,10 @@ class CardFormatter:
         safe_label = html.escape(label, quote=False)
         if not self._vault or not card.note:
             return f"<small>{safe_label}</small>"
-        target = f"{card.note}#Página {card.page}" if card.page else card.note
+        if card.block:
+            target = f"{card.note}#^{card.block}"
+        else:
+            target = f"{card.note}#Página {card.page}" if card.page else card.note
         href = f"obsidian://open?vault={quote(self._vault)}&file={quote(target)}"
         return f'<small><a href="{html.escape(href, quote=True)}">{safe_label}</a></small>'
 

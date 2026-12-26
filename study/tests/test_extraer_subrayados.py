@@ -12,8 +12,10 @@ from extraer_subrayados import (
     HighlightReport,
     NoteReportWriter,
     ParagraphReader,
+    anchor_kindle,
     build_parser,
     collect,
+    find_passage,
     main,
     resolve_outputs,
 )
@@ -137,6 +139,38 @@ class OutputTests(unittest.TestCase):
             self.assertIn("[[09 Cap 08#Página 187]]", content)
 
 
+class PassageAnchorTests(unittest.TestCase):
+    def test_a_later_paragraph_is_not_anchored_on_the_line_before_it(self):
+        lines = [
+            "The steps we need to follow in the process are as follows:",
+            "",
+            "Using the @Component annotation, mark the classes for which you want Spring to add an instance.",
+            "",
+            "Using @ComponentScan annotation over the configuration class, instruct Spring where to look.",
+        ]
+        self.assertEqual(
+            find_passage(lines, "Using the @Component annotation, mark the classes for which you want Spring to add an instance."),
+            2,
+        )
+
+    def test_kindle_punctuation_can_match_the_converted_list_item(self):
+        with tempfile.TemporaryDirectory() as folder:
+            vault = Path(folder)
+            note = vault / "06 Cap 05.md"
+            note.write_text(
+                "  - With prototype, Spring considers only the object type. Each type has a unique name.\n",
+                encoding="utf8",
+            )
+            highlights = [{
+                "id": "abc123def456",
+                "note": "06 Cap 05",
+                "text": "–With prototype, Spring considers only the object type. Each type has a unique name.",
+            }]
+            anchor_kindle(vault, highlights)
+            self.assertEqual(highlights[0]["block"], "abc123def456")
+            self.assertIn("^abc123def456", note.read_text(encoding="utf8"))
+
+
 class CollectionTests(unittest.TestCase):
     def test_recursive_collection_skips_hidden_and_excluded_folders(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -176,6 +210,9 @@ class CliTests(unittest.TestCase):
             main([str(vault), "--estudio", str(vault / "Estudio"), "--etiqueta", "spring-start-here"])
             data = json.loads((vault / "Estudio" / "Subrayados.json").read_text(encoding="utf8"))
             self.assertEqual(len(data["highlights"]), 3)
+            self.assertTrue(data["highlights"][0]["block"])
+            self.assertIn("#^", data["highlights"][0]["link"])
+            self.assertIn("^" + data["highlights"][0]["block"], (vault / "09 Cap 08.md").read_text(encoding="utf8"))
             self.assertTrue((vault / "Estudio" / "Subrayados" / "09 Cap 08.md").exists())
             self.assertFalse((vault / "Subrayados.md").exists())
 

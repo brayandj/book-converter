@@ -54,7 +54,7 @@ Limits: Reading view only; highlighting needs the CSS Custom Highlight API (Chro
 
 ## Study cards
 
-Highlights in the vault become Anki cards. The card back links to the exact page in Obsidian.
+Highlights in the vault become Anki cards. The card back links to the highlighted paragraph in Obsidian when that passage can be anchored, and to the page when the highlight sits in a table or the Kindle wording is not in the converted note.
 
 ```
 python study/extraer_subrayados.py "path/to/vault/Estudio"

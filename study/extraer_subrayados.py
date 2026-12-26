@@ -2,7 +2,7 @@ import argparse
 import hashlib
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 HIGHLIGHT = re.compile(r"==(?=\S)(.+?)(?<=\S)==")
@@ -12,6 +12,7 @@ SECTION_HEADING = re.compile(r"^#{1,5}\s+(.*)$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 SPACES = re.compile(r"\s+")
 FENCE = "```"
+BLOCK_ID = re.compile(r" \^([A-Za-z0-9-]+)\s*$")
 MAXIMUM_CONTEXT_LENGTH = 500
 IDENTIFIER_LENGTH = 12
 JSON_VERSION = 1
@@ -42,9 +43,12 @@ class Highlight:
     note: str = ""
     line: int = 0
     id: str = ""
+    block: str = ""
 
     @property
     def link(self):
+        if self.note and self.block:
+            return f"[[{self.note}#^{self.block}]]"
         target = f"{self.note}#Página {self.page}" if self.page else self.note
         return f"[[{target}]]"
 
@@ -156,6 +160,7 @@ class HighlightJson:
                 "text": highlight.text,
                 "context": highlight.context,
                 "link": highlight.link,
+                "block": highlight.block,
             }
             for note, highlights in highlights_by_note.items()
             for highlight in highlights
@@ -194,6 +199,122 @@ def note_paths(vault_folder, recursive, excluded):
         if any(path == item or item in path.parents for item in excluded):
             continue
         yield path
+
+
+def inside_table(lines, index):
+    if lines[index].lstrip().startswith("|"):
+        return True
+    before = "\n".join(lines[: index + 1]).lower()
+    return before.rfind("<table") > before.rfind("</table>")
+
+
+def block_end(lines, start):
+    if LIST_ITEM.match(lines[start]) or lines[start].lstrip().startswith("|"):
+        return start
+    end = start
+    while end + 1 < len(lines):
+        nxt = lines[end + 1]
+        if not nxt.strip() or nxt.startswith("#") or nxt.startswith(FENCE) or LIST_ITEM.match(nxt):
+            break
+        end += 1
+    return end
+
+
+def stamp_block(lines, start, block_id):
+    if start < 0 or start >= len(lines) or inside_table(lines, start):
+        return ""
+    end = block_end(lines, start)
+    if inside_table(lines, end):
+        return ""
+    existing = BLOCK_ID.search(lines[end])
+    if existing:
+        return existing.group(1)
+    lines[end] = lines[end].rstrip() + f" ^{block_id}"
+    return block_id
+
+
+def anchor_highlights(vault_folder, highlights_by_note):
+    anchored = {}
+    for note, highlights in highlights_by_note.items():
+        path = vault_folder / f"{note}.md"
+        if not path.exists():
+            anchored[note] = highlights
+            continue
+        lines = path.read_text(encoding="utf8").split("\n")
+        blocks = {}
+        for highlight in highlights:
+            start = highlight.line - 1
+            block = stamp_block(lines, start, highlight.id)
+            if block:
+                blocks[highlight.id] = block
+        path.write_text("\n".join(lines), encoding="utf8")
+        anchored[note] = [replace(highlight, block=blocks.get(highlight.id, "")) for highlight in highlights]
+    return anchored
+
+
+PUNCT = re.compile(r"[^\w]+", re.UNICODE)
+
+
+def plain(text):
+    text = HTML_TAG.sub("", text)
+    text = text.replace("`", "").replace("*", "").replace("_", "")
+    return normalize(text)
+
+
+def loose(text):
+    return re.sub(r"\s+", " ", PUNCT.sub(" ", plain(text))).strip()
+
+
+def paragraph_starts(lines):
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if not line.strip() or line.startswith("#") or line.startswith(FENCE):
+            index += 1
+            continue
+        end = block_end(lines, index)
+        yield index, end
+        index = end + 1
+
+
+def find_passage(lines, passage):
+    needle = plain(passage)
+    if len(needle) < 24:
+        return -1
+    needle = needle[:80]
+    for index, end in paragraph_starts(lines):
+        if needle in plain(" ".join(lines[index : end + 1])):
+            return index
+    loose_needle = loose(passage)
+    if len(loose_needle) < 24:
+        return -1
+    loose_needle = loose_needle[:80]
+    hits = [
+        index
+        for index, end in paragraph_starts(lines)
+        if loose_needle in loose(" ".join(lines[index : end + 1]))
+    ]
+    return hits[0] if len(hits) == 1 else -1
+
+
+def anchor_kindle(vault_folder, highlights):
+    by_note = {}
+    for item in highlights:
+        by_note.setdefault(item.get("note", ""), []).append(item)
+    for note, items in by_note.items():
+        path = vault_folder / f"{note}.md"
+        if not note or not path.exists():
+            continue
+        lines = path.read_text(encoding="utf8").split("\n")
+        for item in items:
+            start = find_passage(lines, item.get("text", ""))
+            block = stamp_block(lines, start, item["id"]) if start >= 0 else ""
+            item["block"] = block
+            if block:
+                item["link"] = f"[[{note}#^{block}]]"
+                item["line"] = start + 1
+        path.write_text("\n".join(lines), encoding="utf8")
+    return highlights
 
 
 def collect(vault_folder, output_name, recursive=False, excluded=()):
@@ -238,6 +359,7 @@ def main(argv=None):
     report, json_path, notes_folder = resolve_outputs(options)
     excluded = [path for path in (options.estudio, report, json_path, notes_folder) if path]
     highlights_by_note = collect(options.carpeta, report.name if report else "", options.recursivo, excluded)
+    highlights_by_note = anchor_highlights(options.carpeta, highlights_by_note)
     if report:
         report.write_text(HighlightReport().render(highlights_by_note, options.enlaces), encoding="utf8")
     if json_path:
