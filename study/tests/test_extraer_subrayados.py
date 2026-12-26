@@ -60,9 +60,9 @@ class ExtractorTests(unittest.TestCase):
 
     def test_report_lists_page_text_and_context(self):
         report = HighlightReport().render({"09 Cap 08": self.highlights})
-        self.assertIn("Total: 3 subrayados en 1 notas", report)
+        self.assertIn("Total: 3 highlights in 1 notes", report)
         self.assertIn("- **p. 186** — mandatory by default", report)
-        self.assertIn("  - Contexto: A request parameter is mandatory by default.", report)
+        self.assertIn("  - Context: A request parameter is mandatory by default.", report)
         self.assertIn("### Using path variables", report)
         self.assertNotIn("[[", report)
 

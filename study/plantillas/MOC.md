@@ -4,16 +4,16 @@ tags: [moc, libro/spring-start-here]
 ---
 # MOC - {{title}}
 
-Qué cubre este mapa en una línea.
+What this map covers, in one line.
 
-## Capítulos
-- [[Nota del capítulo]]
+## Chapters
+- [[Chapter note]]
 
-## Conceptos
+## Concepts
 - [[ ]]
 
-## Preguntas abiertas (lo que aún no sé explicar)
+## Open questions (what I still cannot explain)
 - 
 
-## Práctica relacionada
+## Related practice
 - 

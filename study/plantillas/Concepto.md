@@ -8,21 +8,21 @@ tags: [concepto]
 ---
 # {{title}}
 
-## En una frase, con mis palabras
+## In one sentence, in my own words
 
-## Por qué existe (qué problema resuelve)
+## Why it exists (what problem it solves)
 
-## Cómo se usa: ejemplo mínimo
+## How to use it: a minimal example
 ```java
 
 ```
 
-## Errores comunes y qué pasa si lo hago mal
+## Common mistakes and what happens if I get it wrong
 
-## Relacionado
-- Depende de: 
-- Se confunde con: 
-- Forma parte de: [[MOC - ]]
+## Related
+- Depends on: 
+- Confused with: 
+- Part of: [[MOC - ]]
 
-## Fuentes en el libro
-- [[Nota del capítulo#Página N]]
+## Sources in the book
+- [[Chapter note#Página N]]

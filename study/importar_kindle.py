@@ -110,26 +110,26 @@ def render(highlights, vault):
         "tags: [kindle, libro/spring-start-here]",
         "---",
         "",
-        "# Subrayados Kindle — Spring Start Here",
+        "# Kindle highlights — Spring Start Here",
         "",
-        "Recuperados del export de Kindle. Cada entrada indica color, sección, página impresa y ubicación Kindle.",
+        "Recovered from the Kindle export. Each entry shows the color, section, printed page, and Kindle location.",
         "",
-        f"Total: {len(highlights)} subrayados.",
+        f"Total: {len(highlights)} highlights.",
         "",
     ]
     for chapter in sorted(by_chapter):
         group = by_chapter[chapter]
-        label = f"Capítulo {chapter}" if chapter else "Sin capítulo"
+        label = f"Chapter {chapter}" if chapter else "No chapter"
         note = chapter_note(vault, chapter)
         lines += [f"## {label}", ""]
         if note:
-            lines += [f"Nota del libro: [[{note}]]", ""]
+            lines += [f"Book note: [[{note}]]", ""]
         current_section = None
         for h in group:
             if h.section != current_section:
                 current_section = h.section
-                lines += [f"### {h.section or 'Sin sección'}", ""]
-            color = COLORS_ES.get(h.color, h.color)
+                lines += [f"### {h.section or 'No section'}", ""]
+            color = h.color
             lines.append(
                 f"- **p. {h.page}** ({color}, Location {h.location}) — {h.text}"
             )

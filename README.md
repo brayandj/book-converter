@@ -52,6 +52,18 @@ When a note has `audio/<note>.mp3` and `audio/<note>.timing.json`, a player bar 
 
 Limits: Reading view only; highlighting needs the CSS Custom Highlight API (Chromium 105+, Safari 17.2+, so iOS 17.2+).
 
+## Study cards
+
+Highlights in the vault become Anki cards. The card back links to the exact page in Obsidian.
+
+```
+python study/extraer_subrayados.py "path/to/vault/Estudio"
+python study/generar_tarjetas.py generar --estudio "path/to/vault/Estudio" --capitulo 09
+python study/generar_tarjetas.py enviar --estudio "path/to/vault/Estudio" --capitulo 09
+```
+
+Cards are written in English by default. Sending uses the note types `Spring Reading Basic` and `Spring Reading Cloze`.
+
 ## Tests
 
 ```

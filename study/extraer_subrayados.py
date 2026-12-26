@@ -118,9 +118,9 @@ class HighlightReport:
     def render(self, highlights_by_note, links=False):
         total = sum(len(items) for items in highlights_by_note.values())
         lines = [
-            "# Subrayados del libro",
+            "# Book highlights",
             "",
-            f"Total: {total} subrayados en {len(highlights_by_note)} notas",
+            f"Total: {total} highlights in {len(highlights_by_note)} notes",
             "",
         ]
         for note, highlights in highlights_by_note.items():
@@ -134,12 +134,12 @@ class HighlightReport:
         for highlight in highlights:
             if highlight.section != current_section:
                 current_section = highlight.section
-                lines += [f"### {current_section or 'Sin sección'}", ""]
-            page = f"p. {highlight.page}" if highlight.page else "sin página"
+                lines += [f"### {current_section or 'No section'}", ""]
+            page = f"p. {highlight.page}" if highlight.page else "no page"
             suffix = f" · {highlight.link}" if links and highlight.note else ""
             lines.append(f"- **{page}** — {highlight.text}{suffix}")
             if highlight.context and highlight.context != highlight.text:
-                lines.append(f"  - Contexto: {highlight.context}")
+                lines.append(f"  - Context: {highlight.context}")
         lines.append("")
         return lines
 
@@ -178,7 +178,7 @@ class NoteReportWriter:
                 f'fuente: "[[{note}]]"',
                 f"subrayados: {len(highlights)}",
                 "---",
-                f"# Subrayados — {note}",
+                f"# Highlights — {note}",
                 "",
             ]
             lines += self._report.render_highlights(highlights, links=True)

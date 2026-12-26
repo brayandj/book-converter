@@ -9,6 +9,7 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+from urllib.parse import quote
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
@@ -522,8 +523,9 @@ class AnkiClient:
 
 
 class CardFormatter:
-    def __init__(self, book):
+    def __init__(self, book, vault=""):
         self._book = book
+        self._vault = vault
 
     def rich(self, text):
         escaped = html.escape(text, quote=False)
@@ -531,7 +533,12 @@ class CardFormatter:
 
     def source(self, card):
         label = f"{self._book} · {short_note(card.note)}" + (f" · p. {card.page}" if card.page else "")
-        return f"<small>{html.escape(label, quote=False)}</small>"
+        safe_label = html.escape(label, quote=False)
+        if not self._vault or not card.note:
+            return f"<small>{safe_label}</small>"
+        target = f"{card.note}#Página {card.page}" if card.page else card.note
+        href = f"obsidian://open?vault={quote(self._vault)}&file={quote(target)}"
+        return f'<small><a href="{html.escape(href, quote=True)}">{safe_label}</a></small>'
 
     def fields(self, card, models):
         source = self.source(card)
@@ -648,9 +655,9 @@ def anki_arguments():
     parent = argparse.ArgumentParser(add_help=False)
     parent.add_argument("--anki-url", default=ANKI_URL)
     parent.add_argument("--anki-key", default=os.environ.get("ANKI_CONNECT_KEY"))
-    parent.add_argument("--modelo-basica", default="Basic")
+    parent.add_argument("--modelo-basica", default="Spring Reading Basic")
     parent.add_argument("--campos-basica", default="Front,Back")
-    parent.add_argument("--modelo-cloze", default="Cloze")
+    parent.add_argument("--modelo-cloze", default="Spring Reading Cloze")
     parent.add_argument("--campos-cloze", default="Text,Back Extra")
     return parent
 
@@ -698,7 +705,8 @@ def run_send(options, transport):
     state = StateStore(options.estudio / STATE_FILE)
     staging = CardStaging(options.estudio)
     cards = [card for note in staging.notes() if note.startswith(options.capitulo) for card in staging.load(note)]
-    sender = AnkiSender(AnkiClient(transport, options.anki_url, options.anki_key), CardFormatter(options.libro), state)
+    vault = options.estudio.resolve().parent.name
+    sender = AnkiSender(AnkiClient(transport, options.anki_url, options.anki_key), CardFormatter(options.libro, vault), state)
     report = sender.send(cards, options.mazo, models_from(options))
     print(f"Enviadas: {report.sent} | duplicadas: {report.duplicates} | con error: {len(report.failed)}")
     for front, message in report.failed:

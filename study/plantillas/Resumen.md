@@ -8,22 +8,22 @@ estado: pendiente
 ---
 # Resumen - {{capitulo}}
 
-Escríbelo sin mirar el capítulo. Después compara con el libro y completa lo que faltó.
+Write it without looking at the chapter. Then compare with the book and fill in what was missing.
 
-## Explicado como a un compañero que no leyó el libro
+## Explained to a colleague who has not read the book
 
-## Cuándo usar cada cosa
+## When to use each thing
 
-## Un ejemplo mínimo que yo podría escribir
+## A minimal example I could write
 ```java
 
 ```
 
-## Lo que no pude explicar (volver al libro)
+## What I could not explain (go back to the book)
 - [ ] 
 
-## Conceptos relacionados
+## Related concepts
 - [[ ]]
 
-## Qué construí o practiqué con esto
+## What I built or practiced with this
 - 

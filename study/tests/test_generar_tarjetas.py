@@ -290,6 +290,13 @@ class FormatterTests(unittest.TestCase):
         self.assertEqual(fields["Text"], "Use <code>{{c1::required = false}}</code>.")
         self.assertEqual(fields["Back Extra"], "<small>Spring Start Here · Cap 08 · p. 186</small>")
 
+    def test_source_links_to_the_book_page_when_the_vault_is_known(self):
+        formatter = gt.CardFormatter("Spring Start Here", "spring-notes")
+        fields = formatter.fields(make_card(), self.models)
+        self.assertIn("obsidian://open?vault=spring-notes&amp;file=", fields["Back"])
+        self.assertIn("P%C3%A1gina%20186", fields["Back"])
+        self.assertIn(">Spring Start Here · Cap 08 · p. 186</a>", fields["Back"])
+
     def test_custom_field_names_are_used(self):
         models = gt.AnkiModels("Básico", ("Anverso", "Reverso"), "Cloze", ("Texto", "Extra"))
         self.assertEqual(sorted(self.formatter.fields(make_card(), models)), ["Anverso", "Reverso"])
