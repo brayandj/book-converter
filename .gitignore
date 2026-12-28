@@ -12,3 +12,4 @@ audio/
 output/
 node_modules/
 obsidian-plugin/tests/timing/
+.env

@@ -2,6 +2,8 @@ import html
 import re
 from dataclasses import dataclass
 
+BLOCK_ID = re.compile(r"^\^[A-Za-z0-9_-]+\s*$")
+BLOCK_WIKILINK = re.compile(r"\[\[#\^[^\]|]+\|?([^\]]*)\]\]")
 FENCE = "```"
 PAGE_HEADING = re.compile(r"^###### Página \d+$")
 NAVIGATION_LINE = re.compile(r"^\[\[.*\]\]( · \[\[.*\]\])*$")
@@ -13,6 +15,8 @@ MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 HTML_TAG = re.compile(r"<[^>]+>")
 URL = re.compile(r"https?://\S+")
 EMPHASIS = re.compile(r"\*\*|__|`|(?<!\w)\*|\*(?!\w)|(?<!\w)_|_(?!\w)")
+HIGHLIGHT = re.compile(r"==(?=\S)(.+?)(?<=\S)==")
+LEADING_EMOJI = re.compile(r"^[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\s]+")
 ESCAPED_CHARACTER = re.compile(r"\\([\\`*_{}\[\]()#+\-.!<>|])")
 SPACES = re.compile(r"\s+")
 RULE = re.compile(r"^-{3,}$")
@@ -102,17 +106,27 @@ class SpeechTextBuilder:
         return ", ".join(cell for cell in cells if cell)
 
     def _speakable(self, line):
-        if not line.strip() or PAGE_HEADING.match(line) or NAVIGATION_LINE.match(line) or RULE.match(line.strip()):
+        stripped = line.strip()
+        if (
+            not stripped
+            or BLOCK_ID.match(stripped)
+            or PAGE_HEADING.match(line)
+            or NAVIGATION_LINE.match(line)
+            or RULE.match(stripped)
+        ):
             return ""
         heading = HEADING.match(line)
         text = heading.group(1) if heading else self._table_row_as_text(line)
         if not text.strip():
             return ""
         text = IMAGE.sub("", text)
+        text = BLOCK_WIKILINK.sub(lambda m: m.group(1).strip(), text)
         text = WIKILINK.sub(lambda match: match.group(2) or match.group(1), text)
         text = MARKDOWN_LINK.sub(r"\1", text)
         text = URL.sub(self._link_announcement, HTML_TAG.sub("", text))
         text = ESCAPED_CHARACTER.sub(r"\1", html.unescape(LIST_MARKER.sub("", text)))
+        text = HIGHLIGHT.sub(r"\1", text)          # quita == ... == dejando el texto interior
+        text = LEADING_EMOJI.sub("", text)         # quita cualquier emoji inicial (🟠🟢🟡…)
         text = SPACES.sub(" ", EMPHASIS.sub("", text)).strip()
         if heading and text and text[-1] not in ".!?:":
             text += "."
