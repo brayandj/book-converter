@@ -39,6 +39,8 @@ SECTION_MARKER = re.compile(r"^## (SYSTEM|USER)\s*$", re.MULTILINE)
 SPACES = re.compile(r"\s+")
 INLINE_SPACES = re.compile(r"[ \t]+")
 INLINE_CODE = re.compile(r"`([^`]+)`")
+JAVA_FENCE = re.compile(r"```java\n(.*?)\n```", re.DOTALL)
+CODE_LINES = (3, 8)
 PENDING = "pending"
 SENT = "sent"
 DUPLICATE = "duplicate"
@@ -339,17 +341,26 @@ class CardValidator:
         front = self._clean(raw.get("front"))
         back = self._clean(raw.get("back"))
         self._check_length("front", front, FRONT_LENGTH)
+        self._check_code(front, back)
+        prose = JAVA_FENCE.sub("", back).strip()
         if card_type == "basic":
-            self._check_length("back", back, BACK_LENGTH)
-            self._check_basic(front, back)
+            self._check_length("back", prose, BACK_LENGTH)
+            self._check_basic(front, prose)
         else:
-            self._check_cloze(front, back)
+            self._check_cloze(front, prose)
         return CardDraft(card_type, front, back, tuple(tags.topic_tags(raw.get("tags"))))
 
     def _clean(self, value):
         if not isinstance(value, str):
             raise CardRejected("campo de texto ausente")
-        return INLINE_SPACES.sub(" ", value).strip()
+        pieces = []
+        cursor = 0
+        for match in JAVA_FENCE.finditer(value):
+            pieces.append(INLINE_SPACES.sub(" ", value[cursor:match.start()]))
+            pieces.append(match.group(0))
+            cursor = match.end()
+        pieces.append(INLINE_SPACES.sub(" ", value[cursor:]))
+        return "".join(pieces).strip()
 
     def _check_length(self, name, value, bounds):
         if not bounds[0] <= len(value) <= bounds[1]:
@@ -369,6 +380,20 @@ class CardValidator:
             raise CardRejected("demasiados huecos cloze")
         if len(back) > BACK_LENGTH[1]:
             raise CardRejected("back demasiado largo")
+
+    def _check_code(self, front, back):
+        if "```" in front:
+            raise CardRejected("el código va en el reverso")
+        fences = JAVA_FENCE.findall(back)
+        if back.count("```") != len(fences) * 2:
+            raise CardRejected("bloque de código no válido")
+        if len(fences) > 1:
+            raise CardRejected("demasiados bloques de código")
+        if not fences:
+            return
+        lines = fences[0].splitlines()
+        if not CODE_LINES[0] <= len(lines) <= CODE_LINES[1]:
+            raise CardRejected("el ejemplo de código debe tener entre 3 y 8 líneas")
 
 
 @dataclass(frozen=True)
@@ -530,8 +555,22 @@ class CardFormatter:
         self._vault = vault
 
     def rich(self, text):
+        pieces = []
+        cursor = 0
+        for match in JAVA_FENCE.finditer(text):
+            pieces.append(self._inline(text[cursor:match.start()]))
+            pieces.append(self.code_block(match.group(1)))
+            cursor = match.end()
+        pieces.append(self._inline(text[cursor:]))
+        return "".join(pieces)
+
+    def _inline(self, text):
         escaped = html.escape(text, quote=False)
         return INLINE_CODE.sub(r"<code>\1</code>", escaped).replace("\n", "<br>")
+
+    def code_block(self, code):
+        escaped = html.escape(code, quote=False)
+        return f'<pre><code class="language-java">{escaped}</code></pre>'
 
     def source(self, card):
         label = f"{self._book} · {short_note(card.note)}" + (f" · p. {card.page}" if card.page else "")

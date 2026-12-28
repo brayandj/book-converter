@@ -147,6 +147,12 @@ class ValidatorTests(unittest.TestCase):
     def test_topic_tags_are_sanitized(self):
         self.assertEqual(self.check(raw_basic("a1", tags=("Request Params", "DI"))).tags, ("request-params", "di"))
 
+    def test_java_block_keeps_indentation_and_does_not_count_toward_the_answer_limit(self):
+        block = "```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n    private String user;\n}\n```"
+        draft = self.check(raw_basic("a1", back="Use request scope.\n\n" + block))
+        self.assertIn("    private String user;", draft.back)
+        self.assertIn("```java", draft.back)
+
 
 class GeneratorTests(unittest.TestCase):
     def setUp(self):
@@ -307,6 +313,32 @@ class FormatterTests(unittest.TestCase):
     def test_custom_field_names_are_used(self):
         models = gt.AnkiModels("Básico", ("Anverso", "Reverso"), "Cloze", ("Texto", "Extra"))
         self.assertEqual(sorted(self.formatter.fields(make_card(), models)), ["Anverso", "Reverso"])
+
+    def test_basic_back_renders_a_java_block(self):
+        back = "Use `@RequestScope`.\n\n```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n}\n```"
+        fields = self.formatter.fields(make_card(back=back), self.models)
+        self.assertIn('<pre><code class="language-java">@Component\n@RequestScope\npublic class LoginProcessor {\n}</code></pre>', fields["Back"])
+        self.assertNotIn("```", fields["Back"])
+
+    def test_cloze_extra_renders_a_java_block_and_leaves_the_gap_alone(self):
+        back = "A new instance is created for each request.\n\n```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n}\n```"
+        card = make_card(card_type="cloze", front="Use `{{c1::@RequestScope}}`.", back=back)
+        fields = self.formatter.fields(card, self.models)
+        self.assertEqual(fields["Text"], "Use <code>{{c1::@RequestScope}}</code>.")
+        self.assertIn('<pre><code class="language-java">', fields["Back Extra"])
+        self.assertNotIn("```", fields["Text"])
+
+    def test_card_without_a_block_keeps_the_plain_back(self):
+        fields = self.formatter.fields(make_card(back="It registers a bean."), self.models)
+        self.assertEqual(fields["Back"], "It registers a bean.<br><br><small>Spring Start Here · Cap 08 · p. 186</small>")
+        self.assertNotIn("<pre>", fields["Back"])
+
+    def test_java_block_escapes_angle_brackets_and_ampersands(self):
+        back = "Compare the types.\n\n```java\nList<String> names = List.of(\"a\");\nif (a < b && b > c) {\n}\n```"
+        fields = self.formatter.fields(make_card(back=back), self.models)
+        self.assertIn("List&lt;String&gt;", fields["Back"])
+        self.assertIn("a &lt; b &amp;&amp; b &gt; c", fields["Back"])
+        self.assertNotIn("List<String>", fields["Back"])
 
 
 class SenderTests(unittest.TestCase):

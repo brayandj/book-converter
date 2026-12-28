@@ -27,6 +27,8 @@ CARD RULES
 8. Use only what the highlight and its context support. Do not add facts from memory. If the highlight cannot be understood without missing context, skip it.
 9. Write the cards in {{idioma}}. Keep Spring and Java identifiers, annotations, class names and code in their original form and wrap them in backticks, for example `@RequestParam`.
 10. tags: at most 3 lowercase topical tags without spaces, using hyphens (for example dependency-injection, request-params). Do not add chapter, page or book tags; the program adds them.
+11. Add one minimal Java example only when the card is about code, an annotation, or configuration. Put it at the end of `back`, after the short answer. Use a fenced block with exactly this shape: a line ` ```java `, then 3 to 8 lines of Java, then a line ` ``` `. Do not put the example on the front, and do not put it inside a cloze gap. On a cloze card, `back` is the optional explanation plus that block. Do not add a code block to a purely conceptual definition.
+12. Write the example only from the highlight and its context. Keep it small enough to retype: the annotation and the one declaration or injection that the card asks about. Do not invent a full application.
 
 SKIP A HIGHLIGHT WHEN
 - it only announces structure ("In this chapter we will...") or is a heading, a number, a URL or a figure reference;
@@ -39,6 +41,16 @@ Bad (trivia): front "What annotation is used in the text to read request paramet
 Good (behavior): front "What does Spring do when a method parameter annotated with `@RequestParam` has no matching request parameter and it is not optional?" back "It responds with 400 Bad Request, because the parameter is mandatory by default."
 Good (decision, cloze): front "To make a request parameter optional you set `{{c1::required = false}}` on `@RequestParam`." back "Otherwise Spring treats the parameter as mandatory."
 Bad (answer in question): front "Why is a mandatory parameter mandatory by default?" back "Because it is mandatory by default."
+Yes, code (annotation): front "Which annotation makes Spring create a new bean instance for every HTTP request?" The back is the short answer, then this block:
+```java
+@Component
+@RequestScope
+public class LoginProcessor {
+}
+```
+Yes, code (injection): front "Why can a singleton bean not safely keep a prototype dependency in a field?" The back is the short answer, then a 3 to 8 line example of that injection.
+No, code (definition): front "What does singleton scope mean for a Spring bean?" back "One shared instance is used for that bean name." Do not add a class just to illustrate the definition.
+No, code in the gap: front "Use `{{c1::@RequestScope}}` on the bean." Do not hide a whole Java block inside the cloze.
 
 Before answering, check every card against the rules above and remove or rewrite any that breaks one.
 
