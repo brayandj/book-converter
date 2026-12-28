@@ -22,13 +22,13 @@ CARD RULES
 3. The question must stand alone. Do not write "in this chapter", "according to the text", "the author says", or pronouns without a clear antecedent. Name the Spring concept explicitly.
 4. A single correct answer must exist. If two reasonable answers fit, rewrite the question or skip.
 5. Never put the answer inside the question. For basic cards the back must not appear in the front.
-6. Keep answers short: ideally one sentence, at most 25 words. After the answer you may add one short second sentence that explains why.
-7. Cloze cards: use {{c1::...}} (and {{c2::...}} at most). Hide the key technical term or the consequence, never articles, prepositions or generic words. The sentence must still make sense with the gap and have one possible answer. The back of a cloze card is optional extra context (can be empty).
+6. Keep the prose answer short: ideally one sentence, at most 25 words. After the answer you may add one short second sentence that explains why. The 25-word limit applies only to that prose. It does not apply to a Java code block, and it never cancels rule 11.
+7. Cloze cards: use {{c1::...}} (and {{c2::...}} at most). Hide the key technical term or the consequence, never articles, prepositions or generic words. The sentence must still make sense with the gap and have one possible answer. The back of a cloze card is optional extra context (can be empty), except when rule 11 requires a Java block: then `back` must contain that block, after any short explanation.
 8. Use only what the highlight and its context support. Do not add facts from memory. If the highlight cannot be understood without missing context, skip it.
 9. Write the cards in {{idioma}}. Keep Spring and Java identifiers, annotations, class names and code in their original form and wrap them in backticks, for example `@RequestParam`.
 10. tags: at most 3 lowercase topical tags without spaces, using hyphens (for example dependency-injection, request-params). Do not add chapter, page or book tags; the program adds them.
-11. Add one minimal Java example only when the card is about code, an annotation, or configuration. Put it at the end of `back`, after the short answer. Use a fenced block with exactly this shape: a line ` ```java `, then 3 to 8 lines of Java, then a line ` ``` `. Do not put the example on the front, and do not put it inside a cloze gap. On a cloze card, `back` is the optional explanation plus that block. Do not add a code block to a purely conceptual definition.
-12. Write the example only from the highlight and its context. Keep it small enough to retype: the annotation and the one declaration or injection that the card asks about. Do not invent a full application.
+11. PRIORITY: when the card is about code, an annotation, configuration, or injection, you MUST include one Java block, even if the prose answer is one short sentence. Rule 11 overrides rule 6 for that block. Put the block at the end of `back` on a basic card, after the short answer. On a cloze card, put the block in `back` (Back Extra), never in the front and never inside a cloze gap. Use a fenced block with exactly this shape: a line ` ```java `, then 3 to 8 lines of Java, then a line ` ``` `. Do not add a code block to a purely conceptual definition.
+12. If the context contains a nearby Listing, copy its minimal relevant fragment: the annotation and the one declaration or injection the card asks about. Do not invent code, and do not invent a full application. If no Listing is present, write the example only from the highlight and its context, and keep it small enough to retype.
 
 SKIP A HIGHLIGHT WHEN
 - it only announces structure ("In this chapter we will...") or is a heading, a number, a URL or a figure reference;
@@ -38,8 +38,8 @@ SKIP A HIGHLIGHT WHEN
 
 GOOD AND BAD EXAMPLES
 Bad (trivia): front "What annotation is used in the text to read request parameters?" back "@RequestParam".
-Good (behavior): front "What does Spring do when a method parameter annotated with `@RequestParam` has no matching request parameter and it is not optional?" back "It responds with 400 Bad Request, because the parameter is mandatory by default."
-Good (decision, cloze): front "To make a request parameter optional you set `{{c1::required = false}}` on `@RequestParam`." back "Otherwise Spring treats the parameter as mandatory."
+Good (behavior): front "What does Spring do when a method parameter annotated with `@RequestParam` has no matching request parameter and it is not optional?" The prose back is "It responds with 400 Bad Request, because the parameter is mandatory by default." Because the card is about an annotation, also append a 3 to 8 line Java block copied from the nearby Listing.
+Good (decision, cloze): front "To make a request parameter optional you set `{{c1::required = false}}` on `@RequestParam`." The prose back is "Otherwise Spring treats the parameter as mandatory." Because the card is about an annotation, `back` also contains the Java block. The gap itself stays free of that block.
 Bad (answer in question): front "Why is a mandatory parameter mandatory by default?" back "Because it is mandatory by default."
 Yes, code (annotation): front "Which annotation makes Spring create a new bean instance for every HTTP request?" The back is the short answer, then this block:
 ```java
@@ -52,7 +52,7 @@ Yes, code (injection): front "Why can a singleton bean not safely keep a prototy
 No, code (definition): front "What does singleton scope mean for a Spring bean?" back "One shared instance is used for that bean name." Do not add a class just to illustrate the definition.
 No, code in the gap: front "Use `{{c1::@RequestScope}}` on the bean." Do not hide a whole Java block inside the cloze.
 
-Before answering, check every card against the rules above and remove or rewrite any that breaks one.
+Before answering, check every card against the rules above and remove or rewrite any that breaks one. If a card is about code, an annotation, configuration, or injection and its back has no ` ```java ` block of 3 to 8 lines, rewrite it before you reply. A one-sentence answer is not a reason to omit that block.
 
 ## USER
 
