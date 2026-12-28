@@ -96,6 +96,13 @@ class PromptTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gt.PromptTemplate("## SYSTEM\nsolo sistema")
 
+    def test_prompt_requires_verbatim_listing_code_without_comments_or_ellipses(self):
+        system = gt.PromptTemplate.from_file().system("English")
+        self.assertIn("verbatim", system)
+        self.assertIn("Do not add comments, ellipses, or invented lines", system)
+        self.assertIn("cut whole lines", system)
+        self.assertIn("// omitted ...", system)
+
     def test_schema_is_strict_and_lists_every_property_as_required(self):
         item = gt.CARD_SCHEMA["properties"]["cards"]["items"]
         self.assertFalse(gt.CARD_SCHEMA["additionalProperties"])
@@ -339,6 +346,13 @@ class FormatterTests(unittest.TestCase):
         self.assertIn("List&lt;String&gt;", fields["Back"])
         self.assertIn("a &lt; b &amp;&amp; b &gt; c", fields["Back"])
         self.assertNotIn("List<String>", fields["Back"])
+
+    def test_java_block_drops_a_trailing_period_after_the_closing_fence(self):
+        back = "A new instance is created for each request.\n```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n}\n```."
+        fields = self.formatter.fields(make_card(back=back), self.models)
+        self.assertIn('<pre><code class="language-java">@Component\n@RequestScope\npublic class LoginProcessor {\n}</code></pre>', fields["Back"])
+        self.assertNotIn("</pre>.", fields["Back"])
+        self.assertIn("</pre><br><br><small>", fields["Back"])
 
 
 class SenderTests(unittest.TestCase):

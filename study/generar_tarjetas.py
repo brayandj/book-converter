@@ -561,6 +561,8 @@ class CardFormatter:
             pieces.append(self._inline(text[cursor:match.start()]))
             pieces.append(self.code_block(match.group(1)))
             cursor = match.end()
+            if text.startswith(".", cursor):
+                cursor += 1
         pieces.append(self._inline(text[cursor:]))
         return "".join(pieces)
 
