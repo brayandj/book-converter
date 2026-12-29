@@ -45,6 +45,8 @@ SPACES = re.compile(r"\s+")
 INLINE_SPACES = re.compile(r"[ \t]+")
 INLINE_CODE = re.compile(r"`([^`]+)`")
 JAVA_FENCE = re.compile(r"```java\n(.*?)\n```", re.DOTALL)
+CARD_ANNOTATION = re.compile(r"@([A-Za-z]+)")
+CONSTRUCTOR = re.compile(r"public\s+\w+\s*\([^)]*\w+[^)]*\)")
 JAVA_PRE = re.compile(r'<pre><code class="language-java">(.*?)</code></pre>', re.DOTALL)
 HIGHLIGHT_MARK = 'style="color:'
 DARCULA = {
@@ -86,7 +88,12 @@ Put the example only in the snippet. Do not rewrite the front or the prose answe
 If the context contains a nearby Listing, copy its minimal relevant fragment verbatim, or trim it only by dropping whole lines.
 Do not add comments, ellipses, or invented lines that are not present in the Listing.
 If you need to shorten the fragment, cut whole lines. Do not insert placeholders such as // omitted ...
-If no Listing is present, write the example only from the highlight and its context, and keep it small enough to retype.
+Copy a nearby Listing only if it directly supports the card's claim.
+If no Listing supports the claim, return an empty snippet. Do not invent code and do not borrow an unrelated Listing.
+An immutable card needs final fields and constructor injection.
+A singleton card must not receive an @ApplicationScope mutable-counter example.
+An @ApplicationScope or concurrency card may use a counter only with concurrency, synchronization, or avoid-in-production context.
+A @RequestScope or @SessionScope card must use that annotation.
 Do not invent a full application."""
 PENDING = "pending"
 SENT = "sent"
@@ -447,6 +454,8 @@ class CardValidator:
         lines = fences[0].splitlines()
         if not CODE_LINES[0] <= len(lines) <= CODE_LINES[1]:
             raise CardRejected("el ejemplo de código debe tener entre 3 y 8 líneas")
+        if not semantic_guard(f"{front}\n{JAVA_FENCE.sub('', back)}", fences[0]):
+            raise CardRejected("el ejemplo de código no apoya la tarjeta")
 
 
 @dataclass(frozen=True)
@@ -856,6 +865,49 @@ def backup_collection(collection):
     return destination
 
 
+def semantic_guard(card_text, code_text):
+    card = card_text or ""
+    code = code_text or ""
+    card_lower = card.lower()
+    code_lower = code.lower()
+    if "immutable" in card_lower:
+        if "final " not in code or not CONSTRUCTOR.search(code):
+            return False
+    counter = "count++" in code or "LoginCountService" in code
+    if "singleton" in card_lower and "@ApplicationScope" in code and counter:
+        return False
+    application_or_concurrency = (
+        "@ApplicationScope" in card
+        or "application scope" in card_lower
+        or "application-scope" in card_lower
+        or "concurrency" in card_lower
+        or "race" in card_lower
+    )
+    if counter and application_or_concurrency:
+        if not any(word in card_lower for word in ("concurrency", "synchron", "avoid", "production", "race")):
+            return False
+    if counter and ("immutable" in card_lower or ("singleton" in card_lower and "race" not in card_lower and "concurrency" not in card_lower)):
+        return False
+    if "@RequestScope" in card or "request scope" in card_lower or "request-scope" in card_lower:
+        if "@RequestScope" not in code:
+            return False
+    if "@SessionScope" in card or "session scope" in card_lower or "session-scope" in card_lower:
+        if "@SessionScope" not in code:
+            return False
+    named = set(CARD_ANNOTATION.findall(card))
+    if named and not any(f"@{name}" in code for name in named):
+        return False
+    supported_annotation = any(f"@{name}" in code for name in named)
+    if not supported_annotation and any(word in card_lower for word in ("inject", "abstraction")):
+        if "@Autowired" not in code and not CONSTRUCTOR.search(code):
+            return False
+    if any(word in card_lower for word in ("race", "concurrency", "thread")) and "immutable" not in card_lower:
+        mutable = "++" in code or re.search(r"\bprivate\s+(?!final\b)\w+", code)
+        if not mutable and "synchronized" not in code_lower:
+            return False
+    return True
+
+
 def darcula_color(token):
     while token is not Token:
         if token in DARCULA:
@@ -1017,6 +1069,8 @@ class CodeCardUpdater:
     def _proposal(self, card, highlight):
         context = highlight.context if highlight else card.source_highlight
         listing = nearby_listing(self._vault, card) if self._vault else ""
+        if not listing or not semantic_guard(f"{card.front}\n{card.back}", listing):
+            return None
         if listing:
             context = f"{context}\nNearby Listing:\n{listing}"
         user = json.dumps({
@@ -1050,6 +1104,9 @@ class CodeCardUpdater:
         match = JAVA_FENCE.search(draft.back)
         if not match or not snippet_is_faithful(match.group(1), listing, support):
             print(f"  rechazada ({card.id}): el ejemplo no copia el listing")
+            return None
+        if not semantic_guard(f"{card.front}\n{card.back}", match.group(1)):
+            print(f"  rechazada ({card.id}): el ejemplo no apoya la tarjeta")
             return None
         return draft
 

@@ -178,9 +178,23 @@ class ValidatorTests(unittest.TestCase):
 
     def test_java_block_keeps_indentation_and_does_not_count_toward_the_answer_limit(self):
         block = "```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n    private String user;\n}\n```"
-        draft = self.check(raw_basic("a1", back="Use request scope.\n\n" + block))
+        draft = self.check(raw_basic("a1", front="What does `@RequestScope` change for a Spring bean?", back="Use request scope.\n\n" + block))
         self.assertIn("    private String user;", draft.back)
         self.assertIn("```java", draft.back)
+
+    def test_immutable_card_rejects_a_mutable_counter_example(self):
+        block = "```java\n@Service\n@ApplicationScope\npublic class LoginCountService {\n  private int count;\n  public void increment() { count++; }\n}\n```"
+        raw = raw_cloze("a1", front="Using a singleton bean is possible if you make the attributes {{c1::immutable}}.", back="This avoids concurrency issues.\n" + block)
+        with self.assertRaises(gt.CardRejected):
+            self.check(raw)
+        self.assertFalse(gt.semantic_guard(raw["front"] + "\n" + raw["back"], block))
+
+    def test_correct_immutable_singleton_example_is_accepted(self):
+        block = "```java\n@Service\npublic class CommentService {\n  private final CommentRepository commentRepository;\n  public CommentService(CommentRepository commentRepository) {\n    this.commentRepository = commentRepository;\n  }\n}\n```"
+        raw = raw_basic("a1", front="Why can an immutable singleton use constructor injection?", back="Final fields keep the shared instance unchanged.\n" + block)
+        draft = self.check(raw)
+        self.assertIn("private final CommentRepository", draft.back)
+        self.assertTrue(gt.semantic_guard(raw["front"] + "\n" + raw["back"], block))
 
 
 class GeneratorTests(unittest.TestCase):
@@ -546,6 +560,16 @@ class CodeUpdateTests(unittest.TestCase):
         llm = FakeSnippetLlm(self.snippet)
         report = self.updater(anki, llm).run([self.folder])
         self.assertEqual((report["found"], report["updated"], llm.calls), (0, 0, []))
+        self.assertFalse(any(action == "updateNoteFields" for action, _ in anki.calls))
+
+    def test_card_without_a_matching_listing_gets_no_code_block(self):
+        card = make_card("scope7", front="What does `@RequestScope` change?", back="It creates one bean per HTTP request.")
+        write_sent_card(self.folder, card, 88)
+        (self.folder / f"{NOTE}.md").write_text("No listing supports this card.\n", encoding="utf8")
+        anki = FakeAnki(notes={88: anki_note(88, "Spring Reading Basic", "Front", card.front, "Back", card.back)})
+        llm = FakeSnippetLlm(self.snippet)
+        report = self.updater(anki, llm).run([self.folder])
+        self.assertEqual((report["updated"], llm.calls), (0, []))
         self.assertFalse(any(action == "updateNoteFields" for action, _ in anki.calls))
 
     def test_snippet_with_an_omitted_comment_is_not_written(self):
