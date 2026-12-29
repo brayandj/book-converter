@@ -83,13 +83,17 @@ SNIPPET_SYSTEM = """You add one minimal Java example to an existing Anki card.
 Reply only with JSON that matches the required schema: {"snippet": "..."}.
 The snippet must be empty when the card is a purely conceptual definition.
 Otherwise the snippet must be exactly one fenced block: a line ```java, then 3 to 8 lines of Java, then a line ```.
-When the card is about an annotation, scope, injection, AOP, or configuration, return that block. Do not return an empty snippet just because the prose answer is already short.
+Return a block only when the snippet itself demonstrates the card's answer. A nearby Listing or a matching topic is not enough.
 Put the example only in the snippet. Do not rewrite the front or the prose answer.
 If the context contains a nearby Listing, copy its minimal relevant fragment verbatim, or trim it only by dropping whole lines.
 Do not add comments, ellipses, or invented lines that are not present in the Listing.
 If you need to shorten the fragment, cut whole lines. Do not insert placeholders such as // omitted ...
-Copy a nearby Listing only if it directly supports the card's claim.
-If no Listing supports the claim, return an empty snippet. Do not invent code and do not borrow an unrelated Listing.
+Copy a nearby Listing only if it demonstrates the card's answer.
+If no Listing demonstrates the answer, return an empty snippet. Do not invent code and do not borrow an unrelated Listing.
+A declaration or annotation question may use the minimal snippet that shows that annotation.
+A request-scope or session-scope card may use the scope annotation on the bean.
+A race, exception, concurrency, or other runtime question may use code only when the Listing shows the mechanism, such as a getter, setter, mutable field, synchronized, Thread, static, volatile, or the call that triggers the behavior.
+A pure definition gets an empty snippet.
 An immutable card needs final fields and constructor injection.
 A singleton card must not receive an @ApplicationScope mutable-counter example.
 An @ApplicationScope or concurrency card may use a counter only with concurrency, synchronization, or avoid-in-production context.
@@ -866,7 +870,7 @@ def backup_collection(collection):
 
 
 def semantic_guard(card_text, code_text):
-    card = card_text or ""
+    card = JAVA_FENCE.sub("", card_text or "")
     code = code_text or ""
     card_lower = card.lower()
     code_lower = code.lower()
@@ -905,6 +909,27 @@ def semantic_guard(card_text, code_text):
         mutable = "++" in code or re.search(r"\bprivate\s+(?!final\b)\w+", code)
         if not mutable and "synchronized" not in code_lower:
             return False
+    consequence = any(word in card_lower for word in (
+        "race", "exception", "concurren", "what happens", "what issue", "thread",
+    ))
+    mechanism = bool(re.search(
+        r"\b(?:get|set)[A-Z]\w*\s*\(|\bsynchronized\b|\bvolatile\b|\bstatic\b|\bThread\b|\.proceed\s*\(|\+\+",
+        code,
+    )) or bool(re.search(r"\bprivate\s+(?!final\b)\w+", code))
+    scope_declaration = any(token in code for token in ("@RequestScope", "@SessionScope", "@ApplicationScope"))
+    if consequence and not mechanism and not scope_declaration:
+        return False
+    if any(word in card_lower for word in ("attribute", "store any details", "stores any")):
+        if not re.search(r"^\s*(?:private|protected)\s+\w+", code, re.MULTILINE):
+            return False
+    definition = " mean" in card_lower or card_lower.startswith("what is ") or "what does" in card_lower and "mean" in card_lower
+    if definition and not CARD_ANNOTATION.search(card) and not re.search(r"inject|immutable|race|prototype", card_lower):
+        return False
+    if not CARD_ANNOTATION.search(card) and not re.search(
+        r"inject|immutable|race|concurren|prototype|scope|aspect|annotation|bean|configuration|singleton",
+        card_lower,
+    ):
+        return False
     return True
 
 

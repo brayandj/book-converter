@@ -189,6 +189,64 @@ class ValidatorTests(unittest.TestCase):
             self.check(raw)
         self.assertFalse(gt.semantic_guard(raw["front"] + "\n" + raw["back"], block))
 
+    def test_race_card_accepts_a_snippet_that_shows_the_mutable_setter(self):
+        code = "public class CommentProcessor {\n  private Comment comment;\n  public void setComment(Comment comment) {\n    this.comment = comment;\n  }\n}"
+        block = "```java\n" + code + "\n```"
+        raw = raw_basic(
+            "a1",
+            front="What issue can arise when multiple threads try to change a singleton bean simultaneously?",
+            back="A race condition can occur.\n" + block,
+        )
+        self.assertTrue(gt.semantic_guard(raw["front"] + "\n" + raw["back"], code))
+        self.assertIn("setComment", self.check(raw).back)
+
+    def test_race_card_rejects_a_snippet_that_does_not_show_the_mechanism(self):
+        code = "@Service\npublic class CommentService {\n  public void send() {\n  }\n}"
+        block = "```java\n" + code + "\n```"
+        raw = raw_basic(
+            "a1",
+            front="What issue can arise when multiple threads try to change a singleton bean simultaneously?",
+            back="A race condition can occur.\n" + block,
+        )
+        self.assertFalse(gt.semantic_guard(raw["front"] + "\n" + raw["back"], code))
+        with self.assertRaises(gt.CardRejected):
+            self.check(raw)
+
+    def test_annotation_card_accepts_the_minimal_annotation_snippet(self):
+        code = "@Component\n@Primary\npublic class CommentPushNotificationProxy implements CommentNotificationProxy {\n}"
+        block = "```java\n" + code + "\n```"
+        raw = raw_basic(
+            "a1",
+            front="What annotation marks a default bean when multiple implementations exist?",
+            back="Use `@Primary`.\n" + block,
+        )
+        self.assertTrue(gt.semantic_guard(raw["front"] + "\n" + raw["back"], code))
+        self.assertIn("@Primary", self.check(raw).back)
+
+    def test_pure_concept_card_rejects_a_code_block(self):
+        code = "@Service\npublic class CommentService {\n}"
+        block = "```java\n" + code + "\n```"
+        raw = raw_basic(
+            "a1",
+            front="What does singleton scope mean for a Spring bean?",
+            back="One shared instance is used for that bean name.\n" + block,
+        )
+        self.assertFalse(gt.semantic_guard(raw["front"] + "\n" + raw["back"], code))
+        with self.assertRaises(gt.CardRejected):
+            self.check(raw)
+
+    def test_request_scope_card_keeps_the_scope_annotation(self):
+        code = "@Component\n@RequestScope\npublic class LoginProcessor {\n}"
+        self.assertTrue(gt.semantic_guard(
+            "Which annotation creates a new bean for every HTTP request?\nUse request scope.",
+            code,
+        ))
+
+    def test_controller_card_rejects_a_snippet_that_hides_the_attributes(self):
+        code = "@Controller\npublic class LoginController {\n  @GetMapping(\"/\")\n  public String loginGet() {\n    return \"login.html\";\n  }\n}"
+        card = "Under what condition might it be acceptable to keep LoginController as a singleton?\nIt is acceptable if it does not store any details in its attributes."
+        self.assertFalse(gt.semantic_guard(card, code))
+
     def test_correct_immutable_singleton_example_is_accepted(self):
         block = "```java\n@Service\npublic class CommentService {\n  private final CommentRepository commentRepository;\n  public CommentService(CommentRepository commentRepository) {\n    this.commentRepository = commentRepository;\n  }\n}\n```"
         raw = raw_basic("a1", front="Why can an immutable singleton use constructor injection?", back="Final fields keep the shared instance unchanged.\n" + block)
