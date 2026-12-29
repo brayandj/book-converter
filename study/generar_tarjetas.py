@@ -4,6 +4,7 @@ import html
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import unicodedata
@@ -41,6 +42,33 @@ INLINE_SPACES = re.compile(r"[ \t]+")
 INLINE_CODE = re.compile(r"`([^`]+)`")
 JAVA_FENCE = re.compile(r"```java\n(.*?)\n```", re.DOTALL)
 CODE_LINES = (3, 8)
+CODE_HTML = "<pre><code"
+SOURCE_TAIL = re.compile(r"(?:<br\s*/?>\s*)*<small>.*?</small>\s*$", re.DOTALL | re.IGNORECASE)
+CODE_KEYWORDS = re.compile(
+    r"@(?:ComponentScan|Component|Autowired|Qualifier|Primary|Scope|Lazy|Aspect|Around|Before|After|Order|"
+    r"RequestScope|SessionScope|ApplicationScope|RestController|GetMapping|PostMapping|RequestBody|RequestMapping|"
+    r"Bean|Configuration|Service|Repository)\b"
+    r"|\b(?:singleton|prototype|injection|autowir(?:e|ed|ing)|aspect|pointcut|"
+    r"request[- ]scope|session[- ]scope|application[- ]scope)\b",
+    re.IGNORECASE,
+)
+SNIPPET_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["snippet"],
+    "properties": {"snippet": {"type": "string"}},
+}
+SNIPPET_SYSTEM = """You add one minimal Java example to an existing Anki card.
+Reply only with JSON that matches the required schema: {"snippet": "..."}.
+The snippet must be empty when the card is a purely conceptual definition.
+Otherwise the snippet must be exactly one fenced block: a line ```java, then 3 to 8 lines of Java, then a line ```.
+When the card is about an annotation, scope, injection, AOP, or configuration, return that block. Do not return an empty snippet just because the prose answer is already short.
+Put the example only in the snippet. Do not rewrite the front or the prose answer.
+If the context contains a nearby Listing, copy its minimal relevant fragment verbatim, or trim it only by dropping whole lines.
+Do not add comments, ellipses, or invented lines that are not present in the Listing.
+If you need to shorten the fragment, cut whole lines. Do not insert placeholders such as // omitted ...
+If no Listing is present, write the example only from the highlight and its context, and keep it small enough to retype.
+Do not invent a full application."""
 PENDING = "pending"
 SENT = "sent"
 DUPLICATE = "duplicate"
@@ -280,10 +308,16 @@ class OpenAiClient:
         self._sleep = sleep
 
     def complete(self, system, user):
+        return self._complete_schema(system, user, "tarjetas_anki", CARD_SCHEMA)
+
+    def complete_snippet(self, system, user):
+        return self._complete_schema(system, user, "java_snippet", SNIPPET_SCHEMA)
+
+    def _complete_schema(self, system, user, name, schema):
         payload = {
             "model": self._model,
             "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
-            "response_format": {"type": "json_schema", "json_schema": {"name": "tarjetas_anki", "strict": True, "schema": CARD_SCHEMA}},
+            "response_format": {"type": "json_schema", "json_schema": {"name": name, "strict": True, "schema": schema}},
         }
         response = self._post_with_retries(payload)
         choice = response["choices"][0]
@@ -689,6 +723,277 @@ class StudySummary:
         return "\n".join(lines)
 
 
+def study_roots(estudio):
+    estudio = Path(estudio).resolve()
+    if (estudio / STATE_FILE).exists() or (estudio / CARDS_FOLDER).is_dir():
+        roots = [estudio]
+        sibling_name = "Estudio_Kindle" if estudio.name == "Estudio" else "Estudio" if estudio.name == "Estudio_Kindle" else ""
+        sibling = estudio.parent / sibling_name if sibling_name else None
+        if sibling and sibling.is_dir():
+            roots.append(sibling)
+        return roots
+    return [estudio / name for name in ("Estudio", "Estudio_Kindle") if (estudio / name).is_dir()]
+
+
+def sent_notes(state_path):
+    if not state_path.exists():
+        return {}
+    data = json.loads(state_path.read_text(encoding="utf8"))
+    found = {}
+    for card_id, entry in data.get("cards", {}).items():
+        if entry.get("status") == SENT and entry.get("nid"):
+            found[card_id] = entry["nid"]
+    return found
+
+
+def load_study_cards(folder):
+    cards = {}
+    card_folder = folder / CARDS_FOLDER
+    if not card_folder.is_dir():
+        return cards
+    for path in sorted(card_folder.glob("*.json")):
+        if path.name.startswith("TEST"):
+            continue
+        payload = json.loads(path.read_text(encoding="utf8"))
+        for item in payload.get("cards", []):
+            cards[item["id"]] = Card.from_json(item)
+    return cards
+
+
+def nearby_listing(vault, card):
+    note = Path(vault) / f"{card.note}.md"
+    if not note.exists():
+        return ""
+    text = note.read_text(encoding="utf8")
+    fences = [(match.start(), match.group(1).strip()) for match in re.finditer(r"``` ?java\n(.*?)```", text, re.DOTALL)]
+    if not fences:
+        return ""
+    anchor = f"^{card.block}" if card.block else card.source_highlight[:40]
+    position = text.find(anchor) if anchor else -1
+    if position < 0:
+        position = text.find(card.source_highlight[:40])
+    if position >= 0:
+        nearby = [(abs(start - position), code) for start, code in fences if abs(start - position) <= 1800]
+        if nearby:
+            return min(nearby)[1]
+    mentioned = " ".join((card.front, card.back, card.source_highlight))
+    names = re.findall(r"@([A-Za-z]+)", mentioned)
+    for name in names:
+        for _, code in fences:
+            if f"@{name}" in code:
+                return code
+    return ""
+
+
+JAVA_WORDS = {
+    "public", "private", "protected", "class", "return", "void", "boolean", "int", "String",
+    "if", "else", "new", "this", "true", "false", "null", "static", "final", "for", "while",
+}
+
+
+def snippet_is_balanced(code):
+    return code.count("{") == code.count("}") and code.count("(") == code.count(")") and not code.rstrip().endswith((",", "(", "."))
+
+
+def snippet_is_faithful(code, listing, support):
+    lines = [line.strip() for line in code.splitlines() if line.strip()]
+    if not snippet_is_balanced(code):
+        return False
+    if listing:
+        allowed = {line.strip() for line in listing.splitlines() if line.strip()}
+        return all(line in allowed for line in lines)
+    if any("//" in line or "..." in line for line in lines):
+        return False
+    names = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", code)
+    return all(name in JAVA_WORDS or name in support for name in names if len(name) > 2)
+
+
+def load_highlight_context(folder):
+    path = folder / HIGHLIGHTS_FILE
+    if not path.exists():
+        return {}
+    return {item.id: item for item in load_highlights(path)}
+
+
+def default_collection():
+    root = Path(os.environ.get("APPDATA", "")) / "Anki2"
+    if not root.is_dir():
+        return None
+    matches = sorted(root.glob("*/collection.anki2"))
+    return matches[0] if matches else None
+
+
+def backup_collection(collection):
+    collection = Path(collection)
+    if not collection.exists():
+        raise AnkiError(f"No encuentro la colección de Anki en {collection}")
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    destination = collection.parent / "backups" / f"collection-before-actualizar-codigo-{stamp}.anki2"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(collection, destination)
+    for suffix in ("-wal", "-shm"):
+        extra = Path(str(collection) + suffix)
+        if extra.exists():
+            shutil.copy2(extra, Path(str(destination) + suffix))
+    return destination
+
+
+def with_code_block(current, block):
+    match = SOURCE_TAIL.search(current or "")
+    prose = (current[:match.start()] if match else current or "").rstrip()
+    source = re.sub(r"^(?:<br\s*/?>\s*)+", "", match.group(0)) if match else ""
+    body = "<br>".join(part for part in (prose, block) if part)
+    return f"{body}<br><br>{source}" if source else body
+
+
+def note_field(note, name):
+    field = note.get("fields", {}).get(name, {})
+    return field.get("value", "") if isinstance(field, dict) else str(field or "")
+
+
+class CodeCardUpdater:
+    def __init__(self, llm, anki, formatter, models, dry_run=False, limit=0, deck="", query="", vault=""):
+        self._llm = llm
+        self._anki = anki
+        self._formatter = formatter
+        self._models = models
+        self._dry_run = dry_run
+        self._limit = limit
+        self._deck = deck
+        self._query = query
+        self._vault = vault
+        self._validator = CardValidator()
+        self._tags = TagBuilder("spring-start-here")
+
+    def run(self, roots, backup=None):
+        report = {"found": 0, "updated": 0, "skipped": 0, "samples": []}
+        allowed = self._allowed_notes()
+        candidates = []
+        for root in roots:
+            sent = sent_notes(root / STATE_FILE)
+            cards = load_study_cards(root)
+            contexts = load_highlight_context(root)
+            for card_id, nid in sent.items():
+                card = cards.get(card_id)
+                if card is None:
+                    report["skipped"] += 1
+                    continue
+                if allowed is not None and nid not in allowed:
+                    report["skipped"] += 1
+                    continue
+                note = self._note(nid)
+                if note is None:
+                    report["skipped"] += 1
+                    continue
+                field = self._back_field(note.get("modelName", ""))
+                if field is None:
+                    report["skipped"] += 1
+                    continue
+                current = note_field(note, field)
+                front = note_field(note, self._front_field(note.get("modelName", "")))
+                if CODE_HTML in current:
+                    report["skipped"] += 1
+                    continue
+                haystack = " ".join((card.front, card.back, front, current))
+                if not CODE_KEYWORDS.search(haystack):
+                    report["skipped"] += 1
+                    continue
+                candidates.append((card, nid, note, field, current, front, contexts.get(card.highlight_id)))
+        report["found"] = len(candidates)
+        selected = candidates[: self._limit] if self._limit else candidates
+        report["skipped"] += len(candidates) - len(selected)
+        backed_up = False
+        for card, nid, note, field, current, front, highlight in selected:
+            proposal = self._proposal(card, highlight)
+            if proposal is None:
+                print(f"  omitida ({card.id}): sin ejemplo Java válido")
+                report["skipped"] += 1
+                continue
+            new_back = with_code_block(current, proposal)
+            print(f"nid {nid} | {note.get('modelName')} | {field}")
+            print(f"FRONT: {front}")
+            print("BEFORE:")
+            print(current)
+            print("AFTER:")
+            print(new_back)
+            print("---")
+            if len(report["samples"]) < 4:
+                report["samples"].append((card.type, current, new_back))
+            if self._dry_run:
+                continue
+            if backup and not backed_up:
+                print(f"Backup: {backup()}")
+                backed_up = True
+            self._anki.invoke("updateNoteFields", note={"id": nid, "fields": {field: new_back}})
+            report["updated"] += 1
+        return report
+
+    def _allowed_notes(self):
+        query = self._query.strip()
+        if self._deck and not query:
+            query = f'deck:"{self._deck}"'
+        elif self._deck and query:
+            query = f'deck:"{self._deck}" {query}'
+        if not query:
+            return None
+        return set(self._anki.invoke("findNotes", query=query) or [])
+
+    def _note(self, nid):
+        notes = self._anki.invoke("notesInfo", notes=[nid]) or []
+        return notes[0] if notes else None
+
+    def _back_field(self, model_name):
+        if model_name == self._models.basic_name:
+            return self._models.basic_fields[1]
+        if model_name == self._models.cloze_name:
+            return self._models.cloze_fields[1]
+        return None
+
+    def _front_field(self, model_name):
+        if model_name == self._models.cloze_name:
+            return self._models.cloze_fields[0]
+        return self._models.basic_fields[0]
+
+    def _proposal(self, card, highlight):
+        context = highlight.context if highlight else card.source_highlight
+        listing = nearby_listing(self._vault, card) if self._vault else ""
+        if listing:
+            context = f"{context}\nNearby Listing:\n{listing}"
+        user = json.dumps({
+            "type": card.type,
+            "front": card.front,
+            "back": card.back,
+            "highlight": card.source_highlight,
+            "context": context,
+        }, ensure_ascii=False)
+        listing = nearby_listing(self._vault, card) if self._vault else ""
+        support = " ".join((card.front, card.back, card.source_highlight, context, listing))
+        draft = self._validated_snippet(card, user, listing, support)
+        if draft is None:
+            draft = self._validated_snippet(card, user + "\nThe previous snippet was rejected. Copy 3 to 8 whole lines from the Listing. Do not add comments, ellipses, or placeholders.", listing, support)
+        if draft is None or "```java" not in draft.back:
+            return None
+        return self._formatter.rich(JAVA_FENCE.search(draft.back).group(0))
+
+    def _validated_snippet(self, card, user, listing, support):
+        response = self._llm.complete_snippet(SNIPPET_SYSTEM, user)
+        snippet = str(response.get("snippet", "")).replace("\r\n", "\n").strip()
+        if not snippet:
+            return None
+        back = f"{card.back.rstrip()}\n{snippet}" if card.back.strip() else snippet
+        raw = {"highlight_id": card.highlight_id, "type": card.type, "front": card.front, "back": back, "tags": list(card.tags)}
+        try:
+            draft = self._validator.validate(raw, {card.highlight_id}, self._tags)
+        except CardRejected as error:
+            print(f"  rechazada ({card.id}): {error}")
+            return None
+        match = JAVA_FENCE.search(draft.back)
+        if not match or not snippet_is_faithful(match.group(1), listing, support):
+            print(f"  rechazada ({card.id}): el ejemplo no copia el listing")
+            return None
+        return draft
+
+
 def parse_fields(text):
     return tuple(part.strip() for part in text.split(",") if part.strip())
 
@@ -729,6 +1034,14 @@ def build_parser():
     send.add_argument("--capitulo", default="")
     commands.add_parser("verificar", parents=[anki_arguments()], help="Comprueba la conexión y los tipos de nota de Anki")
     commands.add_parser("resumen", parents=[study], help="Muestra el avance")
+    update = commands.add_parser("actualizar-codigo", parents=[study, anki_arguments()], help="Añade un ejemplo Java a notas ya enviadas, sin borrarlas")
+    update.add_argument("--modelo", default=os.environ.get("OPENAI_MODEL"), help="Modelo de OpenAI (o variable OPENAI_MODEL)")
+    update.add_argument("--libro", default="Spring Start Here")
+    update.add_argument("--mazo", default="Spring Start Here")
+    update.add_argument("--query", default="", help="Filtro extra de Anki, además del mazo")
+    update.add_argument("--limite", type=int, default=0, help="Máximo de candidatas a actualizar")
+    update.add_argument("--dry-run", action="store_true", help="Muestra el antes y el después sin modificar Anki")
+    update.add_argument("--coleccion", type=Path, default=None, help="Ruta de collection.anki2 para el backup")
     return parser
 
 
@@ -759,6 +1072,33 @@ def run_send(options, transport):
         print(f"  error en '{front}': {message}")
 
 
+def run_update_code(options, transport):
+    api_key = os.environ.get("OPENAI_API_KEY")
+    if not api_key or not options.modelo:
+        raise SystemExit("Define la variable OPENAI_API_KEY y el modelo (--modelo o OPENAI_MODEL)")
+    roots = study_roots(options.estudio)
+    if not roots:
+        raise SystemExit("No encuentro Estudio ni Estudio_Kindle")
+    vault = roots[0].parent.name
+    collection = options.coleccion or default_collection()
+    updater = CodeCardUpdater(
+        OpenAiClient(transport, api_key, options.modelo),
+        AnkiClient(transport, options.anki_url, options.anki_key),
+        CardFormatter(options.libro, vault),
+        models_from(options),
+        options.dry_run,
+        options.limite,
+        options.mazo,
+        options.query,
+        vault=roots[0].parent,
+    )
+    backup = None if options.dry_run or collection is None else (lambda: backup_collection(collection))
+    if not options.dry_run and collection is None:
+        raise SystemExit("No encuentro collection.anki2 para hacer el backup. Pasa --coleccion.")
+    report = updater.run(roots, backup)
+    print(f"Candidatas: {report['found']} | actualizadas: {report['updated']} | omitidas: {report['skipped']}")
+
+
 def run_verify(options, transport):
     problems = AnkiVerifier(AnkiClient(transport, options.anki_url, options.anki_key)).problems(models_from(options))
     print("Anki listo para recibir tarjetas." if not problems else "\n".join(problems))
@@ -775,6 +1115,8 @@ def main(argv=None, transport=None):
             run_send(options, transport)
         elif options.comando == "verificar":
             return run_verify(options, transport)
+        elif options.comando == "actualizar-codigo":
+            run_update_code(options, transport)
         else:
             highlights = load_highlights(options.estudio / HIGHLIGHTS_FILE)
             print(StudySummary().render(highlights, StateStore(options.estudio / STATE_FILE), CardStaging(options.estudio)))

@@ -51,11 +51,13 @@ class FakeTransport:
 
 
 class FakeAnki:
-    def __init__(self, add_results=None, models=None, version=6):
+    def __init__(self, add_results=None, models=None, version=6, notes=None, found=None):
         self.calls = []
         self.add_results = list(add_results or [])
         self.models = models or {"Basic": ["Front", "Back"], "Cloze": ["Text", "Back Extra"]}
         self.version = version
+        self.notes = notes or {}
+        self.found = found
 
     def invoke(self, action, **params):
         self.calls.append((action, params))
@@ -70,7 +72,27 @@ class FakeAnki:
             return list(self.models)
         if action == "modelFieldNames":
             return self.models[params["modelName"]]
+        if action == "findNotes":
+            return list(self.notes) if self.found is None else list(self.found)
+        if action == "notesInfo":
+            return [self.notes[nid] for nid in params["notes"] if nid in self.notes]
+        if action == "updateNoteFields":
+            note = params["note"]
+            stored = self.notes[note["id"]]
+            for name, value in note["fields"].items():
+                stored["fields"][name] = {"value": value, "order": 0}
+            return None
         return None
+
+
+class FakeSnippetLlm:
+    def __init__(self, snippet):
+        self.snippet = snippet
+        self.calls = []
+
+    def complete_snippet(self, system, user):
+        self.calls.append((system, user))
+        return {"snippet": self.snippet}
 
 
 def make_generator(folder, llm, **options):
@@ -429,6 +451,100 @@ class VerifierTests(unittest.TestCase):
         self.assertEqual(len(problems), 3)
         self.assertTrue(any("Basic" in text for text in problems))
         self.assertTrue(any("Back Extra" in text for text in problems))
+
+
+def write_sent_card(folder, card, nid):
+    cards = folder / "tarjetas"
+    cards.mkdir(parents=True, exist_ok=True)
+    payload = {"version": 1, "note": card.note, "cards": [card.to_json()]}
+    (cards / f"{card.note}.json").write_text(json.dumps(payload), encoding="utf8")
+    state = {"version": 1, "highlights": {}, "cards": {card.id: {"status": "sent", "nid": nid, "error": ""}}}
+    (folder / "estado.json").write_text(json.dumps(state), encoding="utf8")
+    highlight = {"id": card.highlight_id, "note": card.note, "page": card.page, "section": card.section, "text": card.source_highlight, "context": card.source_highlight}
+    (folder / "Subrayados.json").write_text(json.dumps({"version": 1, "highlights": [highlight]}), encoding="utf8")
+
+
+def anki_note(nid, model, front_name, front, back_name, back):
+    return {"noteId": nid, "modelName": model, "fields": {front_name: {"value": front, "order": 0}, back_name: {"value": back, "order": 1}}}
+
+
+class CodeUpdateTests(unittest.TestCase):
+    snippet = "```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n}\n```"
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.folder = Path(self.directory.name)
+        (self.folder / f"{NOTE}.md").write_text("```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n}\n```\n", encoding="utf8")
+        self.models = gt.AnkiModels("Spring Reading Basic", ("Front", "Back"), "Spring Reading Cloze", ("Text", "Back Extra"))
+        self.formatter = gt.CardFormatter("Spring Start Here", "spring-notes")
+
+    def updater(self, anki, llm, dry_run=False):
+        return gt.CodeCardUpdater(llm, anki, self.formatter, self.models, dry_run=dry_run, deck="Spring Start Here", vault=self.folder)
+
+    def test_request_scope_card_updates_the_basic_back_in_place(self):
+        card = make_card("scope1", front="What does `@RequestScope` change?", back="It creates one bean per HTTP request.")
+        write_sent_card(self.folder, card, 11)
+        before = "It creates one bean per HTTP request.<br><br><small>Spring Start Here · Cap 08 · p. 186</small>"
+        anki = FakeAnki(notes={11: anki_note(11, "Spring Reading Basic", "Front", card.front, "Back", before)})
+        report = self.updater(anki, FakeSnippetLlm(self.snippet)).run([self.folder])
+        updates = [params for action, params in anki.calls if action == "updateNoteFields"]
+        self.assertEqual(report["updated"], 1)
+        self.assertEqual(updates[0]["note"]["id"], 11)
+        self.assertEqual(list(updates[0]["note"]["fields"]), ["Back"])
+        self.assertIn('<pre><code class="language-java">@Component', updates[0]["note"]["fields"]["Back"])
+        self.assertNotIn("deleteNotes", [action for action, _ in anki.calls])
+        self.assertNotIn("addNote", [action for action, _ in anki.calls])
+
+    def test_cloze_update_writes_back_extra(self):
+        card = make_card("scope2", "cloze", "Use `{{c1::@RequestScope}}` for one bean per request.", "A new instance is created for each request.")
+        write_sent_card(self.folder, card, 22)
+        anki = FakeAnki(notes={22: anki_note(22, "Spring Reading Cloze", "Text", card.front, "Back Extra", "A new instance is created for each request.")})
+        self.updater(anki, FakeSnippetLlm(self.snippet)).run([self.folder])
+        update = [params for action, params in anki.calls if action == "updateNoteFields"][0]
+        self.assertEqual(update["note"]["id"], 22)
+        self.assertEqual(list(update["note"]["fields"]), ["Back Extra"])
+        self.assertIn('<pre><code class="language-java">', update["note"]["fields"]["Back Extra"])
+
+    def test_card_that_already_has_a_code_block_is_skipped(self):
+        card = make_card("scope3", front="What does `@RequestScope` change?", back="It creates one bean per HTTP request.")
+        write_sent_card(self.folder, card, 33)
+        existing = 'Answer.<pre><code class="language-java">@RequestScope</code></pre>'
+        anki = FakeAnki(notes={33: anki_note(33, "Spring Reading Basic", "Front", card.front, "Back", existing)})
+        llm = FakeSnippetLlm(self.snippet)
+        report = self.updater(anki, llm).run([self.folder])
+        self.assertEqual((report["found"], report["updated"], llm.calls), (0, 0, []))
+        self.assertFalse(any(action == "updateNoteFields" for action, _ in anki.calls))
+
+    def test_card_without_a_code_keyword_is_skipped(self):
+        card = make_card("plain1", front="What status does a missing parameter return?", back="Spring answers 400 Bad Request.")
+        write_sent_card(self.folder, card, 44)
+        anki = FakeAnki(notes={44: anki_note(44, "Spring Reading Basic", "Front", card.front, "Back", card.back)})
+        llm = FakeSnippetLlm(self.snippet)
+        report = self.updater(anki, llm).run([self.folder])
+        self.assertEqual((report["found"], report["updated"], llm.calls), (0, 0, []))
+        self.assertFalse(any(action == "updateNoteFields" for action, _ in anki.calls))
+
+    def test_snippet_with_an_omitted_comment_is_not_written(self):
+        card = make_card("scope5", front="What does `@RequestScope` change?", back="It creates one bean per HTTP request.")
+        write_sent_card(self.folder, card, 66)
+        anki = FakeAnki(notes={66: anki_note(66, "Spring Reading Basic", "Front", card.front, "Back", card.back)})
+        bad = "```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n  // omitted\n}\n```"
+        report = self.updater(anki, FakeSnippetLlm(bad)).run([self.folder])
+        self.assertEqual(report["updated"], 0)
+        self.assertFalse(any(action == "updateNoteFields" for action, _ in anki.calls))
+
+    def test_dry_run_prints_the_diff_and_does_not_update_anki(self):
+        card = make_card("scope4", front="What does `@RequestScope` change?", back="It creates one bean per HTTP request.")
+        write_sent_card(self.folder, card, 55)
+        anki = FakeAnki(notes={55: anki_note(55, "Spring Reading Basic", "Front", card.front, "Back", card.back)})
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            report = self.updater(anki, FakeSnippetLlm(self.snippet), dry_run=True).run([self.folder])
+        self.assertEqual(report["updated"], 0)
+        self.assertIn("BEFORE:", output.getvalue())
+        self.assertIn("AFTER:", output.getvalue())
+        self.assertFalse(any(action == "updateNoteFields" for action, _ in anki.calls))
 
 
 class StateTests(unittest.TestCase):
