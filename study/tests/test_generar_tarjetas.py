@@ -346,7 +346,10 @@ class FormatterTests(unittest.TestCase):
     def test_basic_back_renders_a_java_block(self):
         back = "Use `@RequestScope`.\n\n```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n}\n```"
         fields = self.formatter.fields(make_card(back=back), self.models)
-        self.assertIn('<pre><code class="language-java">@Component\n@RequestScope\npublic class LoginProcessor {\n}</code></pre>', fields["Back"])
+        self.assertIn('<pre><code class="language-java">', fields["Back"])
+        self.assertIn('style="color:#bbb529"', fields["Back"])
+        self.assertIn("@Component", fields["Back"])
+        self.assertIn("@RequestScope", fields["Back"])
         self.assertNotIn("```", fields["Back"])
 
     def test_cloze_extra_renders_a_java_block_and_leaves_the_gap_alone(self):
@@ -355,6 +358,7 @@ class FormatterTests(unittest.TestCase):
         fields = self.formatter.fields(card, self.models)
         self.assertEqual(fields["Text"], "Use <code>{{c1::@RequestScope}}</code>.")
         self.assertIn('<pre><code class="language-java">', fields["Back Extra"])
+        self.assertIn('style="color:#cc7832"', fields["Back Extra"])
         self.assertNotIn("```", fields["Text"])
 
     def test_card_without_a_block_keeps_the_plain_back(self):
@@ -365,14 +369,18 @@ class FormatterTests(unittest.TestCase):
     def test_java_block_escapes_angle_brackets_and_ampersands(self):
         back = "Compare the types.\n\n```java\nList<String> names = List.of(\"a\");\nif (a < b && b > c) {\n}\n```"
         fields = self.formatter.fields(make_card(back=back), self.models)
-        self.assertIn("List&lt;String&gt;", fields["Back"])
-        self.assertIn("a &lt; b &amp;&amp; b &gt; c", fields["Back"])
+        self.assertIn("List", fields["Back"])
+        self.assertIn("&lt;", fields["Back"])
+        self.assertIn("&gt;", fields["Back"])
+        self.assertIn("&amp;", fields["Back"])
         self.assertNotIn("List<String>", fields["Back"])
+        self.assertNotIn("a < b && b > c", fields["Back"])
 
     def test_java_block_drops_a_trailing_period_after_the_closing_fence(self):
         back = "A new instance is created for each request.\n```java\n@Component\n@RequestScope\npublic class LoginProcessor {\n}\n```."
         fields = self.formatter.fields(make_card(back=back), self.models)
-        self.assertIn('<pre><code class="language-java">@Component\n@RequestScope\npublic class LoginProcessor {\n}</code></pre>', fields["Back"])
+        self.assertIn('<pre><code class="language-java">', fields["Back"])
+        self.assertIn('style="color:#bbb529"', fields["Back"])
         self.assertNotIn("</pre>.", fields["Back"])
         self.assertIn("</pre><br><br><small>", fields["Back"])
 
@@ -492,7 +500,8 @@ class CodeUpdateTests(unittest.TestCase):
         self.assertEqual(report["updated"], 1)
         self.assertEqual(updates[0]["note"]["id"], 11)
         self.assertEqual(list(updates[0]["note"]["fields"]), ["Back"])
-        self.assertIn('<pre><code class="language-java">@Component', updates[0]["note"]["fields"]["Back"])
+        self.assertIn('<pre><code class="language-java">', updates[0]["note"]["fields"]["Back"])
+        self.assertIn('style="color:#bbb529"', updates[0]["note"]["fields"]["Back"])
         self.assertNotIn("deleteNotes", [action for action, _ in anki.calls])
         self.assertNotIn("addNote", [action for action, _ in anki.calls])
 
@@ -505,16 +514,30 @@ class CodeUpdateTests(unittest.TestCase):
         self.assertEqual(update["note"]["id"], 22)
         self.assertEqual(list(update["note"]["fields"]), ["Back Extra"])
         self.assertIn('<pre><code class="language-java">', update["note"]["fields"]["Back Extra"])
+        self.assertIn('style="color:#bbb529"', update["note"]["fields"]["Back Extra"])
 
-    def test_card_that_already_has_a_code_block_is_skipped(self):
+    def test_card_that_already_has_highlighted_code_is_skipped(self):
         card = make_card("scope3", front="What does `@RequestScope` change?", back="It creates one bean per HTTP request.")
         write_sent_card(self.folder, card, 33)
-        existing = 'Answer.<pre><code class="language-java">@RequestScope</code></pre>'
+        existing = 'Answer.<pre><code class="language-java"><span style="color:#bbb529">@RequestScope</span></code></pre>'
         anki = FakeAnki(notes={33: anki_note(33, "Spring Reading Basic", "Front", card.front, "Back", existing)})
         llm = FakeSnippetLlm(self.snippet)
         report = self.updater(anki, llm).run([self.folder])
         self.assertEqual((report["found"], report["updated"], llm.calls), (0, 0, []))
         self.assertFalse(any(action == "updateNoteFields" for action, _ in anki.calls))
+
+    def test_existing_plain_java_block_is_recolored_in_place(self):
+        card = make_card("scope6", front="What does `@RequestScope` change?", back="It creates one bean per HTTP request.")
+        write_sent_card(self.folder, card, 77)
+        existing = 'Answer.<pre><code class="language-java">@Component\n@RequestScope\npublic class LoginProcessor {\n}</code></pre>'
+        anki = FakeAnki(notes={77: anki_note(77, "Spring Reading Basic", "Front", card.front, "Back", existing)})
+        llm = FakeSnippetLlm(self.snippet)
+        report = self.updater(anki, llm).run([self.folder])
+        update = [params for action, params in anki.calls if action == "updateNoteFields"][0]
+        self.assertEqual((report["updated"], llm.calls), (1, []))
+        self.assertEqual(update["note"]["id"], 77)
+        self.assertIn('style="color:#bbb529"', update["note"]["fields"]["Back"])
+        self.assertNotIn("addNote", [action for action, _ in anki.calls])
 
     def test_card_without_a_code_keyword_is_skipped(self):
         card = make_card("plain1", front="What status does a missing parameter return?", back="Spring answers 400 Bad Request.")

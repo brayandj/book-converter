@@ -10,6 +10,10 @@ import time
 import unicodedata
 import urllib.error
 import urllib.request
+
+from pygments import lex
+from pygments.lexers import JavaLexer
+from pygments.token import Token
 from urllib.parse import quote
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -41,6 +45,21 @@ SPACES = re.compile(r"\s+")
 INLINE_SPACES = re.compile(r"[ \t]+")
 INLINE_CODE = re.compile(r"`([^`]+)`")
 JAVA_FENCE = re.compile(r"```java\n(.*?)\n```", re.DOTALL)
+JAVA_PRE = re.compile(r'<pre><code class="language-java">(.*?)</code></pre>', re.DOTALL)
+HIGHLIGHT_MARK = 'style="color:'
+DARCULA = {
+    Token.Name.Decorator: "#bbb529",
+    Token.Keyword: "#cc7832",
+    Token.Keyword.Declaration: "#cc7832",
+    Token.Keyword.Type: "#cc7832",
+    Token.Literal.String: "#6a8759",
+    Token.Literal.Number: "#6897bb",
+    Token.Comment: "#808080",
+    Token.Name.Function: "#ffc66d",
+    Token.Name.Attribute: "#ffc66d",
+    Token.Name.Class: "#a9b7c6",
+}
+DARCULA_TEXT = "#a9b7c6"
 CODE_LINES = (3, 8)
 CODE_HTML = "<pre><code"
 SOURCE_TAIL = re.compile(r"(?:<br\s*/?>\s*)*<small>.*?</small>\s*$", re.DOTALL | re.IGNORECASE)
@@ -605,8 +624,7 @@ class CardFormatter:
         return INLINE_CODE.sub(r"<code>\1</code>", escaped).replace("\n", "<br>")
 
     def code_block(self, code):
-        escaped = html.escape(code, quote=False)
-        return f'<pre><code class="language-java">{escaped}</code></pre>'
+        return f'<pre><code class="language-java">{highlight_java(code)}</code></pre>'
 
     def source(self, card):
         label = f"{self._book} · {short_note(card.note)}" + (f" · p. {card.page}" if card.page else "")
@@ -838,6 +856,39 @@ def backup_collection(collection):
     return destination
 
 
+def darcula_color(token):
+    while token is not Token:
+        if token in DARCULA:
+            return DARCULA[token]
+        token = token.parent
+    return DARCULA_TEXT
+
+
+def highlight_java(code):
+    pieces = []
+    for token, value in lex(code, JavaLexer()):
+        pieces.append(f'<span style="color:{darcula_color(token)}">{html.escape(value, quote=False)}</span>')
+    rendered = "".join(pieces)
+    trailing = '<span style="color:#a9b7c6">\n</span>'
+    if rendered.endswith(trailing) and not code.endswith("\n"):
+        rendered = rendered[: -len(trailing)]
+    return rendered
+
+
+def plain_java(inner):
+    text = re.sub(r"<[^>]+>", "", inner)
+    return html.unescape(text)
+
+
+def rehighlight_java(current):
+    def replace(match):
+        inner = match.group(1)
+        if HIGHLIGHT_MARK in inner:
+            return match.group(0)
+        return f'<pre><code class="language-java">{highlight_java(plain_java(inner))}</code></pre>'
+    return JAVA_PRE.sub(replace, current)
+
+
 def with_code_block(current, block):
     match = SOURCE_TAIL.search(current or "")
     prose = (current[:match.start()] if match else current or "").rstrip()
@@ -891,25 +942,34 @@ class CodeCardUpdater:
                     continue
                 current = note_field(note, field)
                 front = note_field(note, self._front_field(note.get("modelName", "")))
-                if CODE_HTML in current:
+                if CODE_HTML in current and HIGHLIGHT_MARK in current:
                     report["skipped"] += 1
+                    continue
+                if CODE_HTML in current:
+                    candidates.append((card, nid, note, field, current, front, None, True))
                     continue
                 haystack = " ".join((card.front, card.back, front, current))
                 if not CODE_KEYWORDS.search(haystack):
                     report["skipped"] += 1
                     continue
-                candidates.append((card, nid, note, field, current, front, contexts.get(card.highlight_id)))
+                candidates.append((card, nid, note, field, current, front, contexts.get(card.highlight_id), False))
         report["found"] = len(candidates)
         selected = candidates[: self._limit] if self._limit else candidates
         report["skipped"] += len(candidates) - len(selected)
         backed_up = False
-        for card, nid, note, field, current, front, highlight in selected:
-            proposal = self._proposal(card, highlight)
-            if proposal is None:
-                print(f"  omitida ({card.id}): sin ejemplo Java válido")
-                report["skipped"] += 1
-                continue
-            new_back = with_code_block(current, proposal)
+        for card, nid, note, field, current, front, highlight, recolor in selected:
+            if recolor:
+                new_back = rehighlight_java(current)
+                if new_back == current:
+                    report["skipped"] += 1
+                    continue
+            else:
+                proposal = self._proposal(card, highlight)
+                if proposal is None:
+                    print(f"  omitida ({card.id}): sin ejemplo Java válido")
+                    report["skipped"] += 1
+                    continue
+                new_back = with_code_block(current, proposal)
             print(f"nid {nid} | {note.get('modelName')} | {field}")
             print(f"FRONT: {front}")
             print("BEFORE:")
