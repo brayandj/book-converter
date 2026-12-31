@@ -1,0 +1,208 @@
+<div class="sheet is-front">
+  <div class="brand" aria-hidden="true">
+    <svg viewBox="0 0 97.1 97" xmlns="http://www.w3.org/2000/svg">
+      <path fill="#6DB33F" d="M88.4,5.6a42.32,42.32,0,0,1-5.2,9.1A48.46,48.46,0,1,0,15.5,84l1.8,1.6A48.41,48.41,0,0,0,96.8,52C98.2,39.8,94.5,24.2,88.4,5.6Z"/><path fill="#FFFFFF" d="M22.5,84.4a4.12,4.12,0,1,1-.6-5.8A4.21,4.21,0,0,1,22.5,84.4ZM88.1,69.9C76.2,85.8,50.6,80.4,34.3,81.2c0,0-2.9.2-5.8.6,0,0,1.1-.5,2.5-1,11.5-4,16.9-4.8,23.9-8.4C68,65.7,81.1,51,83.7,35.8c-5,14.6-20.2,27.2-34,32.3C40.2,71.6,23.1,75,23.1,75l-.7-.4c-11.6-5.7-12-30.9,9.2-39,9.3-3.6,18.1-1.6,28.2-4,10.7-2.5,23.1-10.5,28.1-21C93.5,27.5,100.3,53.7,88.1,69.9Z"/>
+    </svg>
+  </div>
+
+  <div class="kicker"><span class="flag"><span class="dot"></span>Question</span></div>
+  <div class="text-block">
+    <div class="sentence">{{cloze:Text}}</div>
+    <button type="button" class="speak" onclick="srSpeak(this)">🔊 Hear</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var ua = navigator.userAgent || '';
+  var isDesktopAnki = (typeof pycmd === 'function') || (typeof bridgeCommand === 'function');
+  var isWindowsDesktop = isDesktopAnki && /Windows/i.test(ua);
+  var useDeviceSpeech = !isWindowsDesktop;
+  var HELPER = 'http://127.0.0.1:18765';
+  var activeAudio = null;
+
+  function cancelSpeech() {
+    if (window.speechSynthesis) speechSynthesis.cancel();
+    if (activeAudio) {
+      try { activeAudio.pause(); } catch (e) {}
+      try { activeAudio.src = ''; } catch (e2) {}
+      activeAudio = null;
+    }
+  }
+
+  function stripAnkiTts() {
+    var nodes = document.querySelectorAll('.tts-src, .replay-button, .soundLink');
+    for (var i = 0; i < nodes.length; i++) nodes[i].remove();
+  }
+
+  function stripMarkup(text) {
+    if (!text) return '';
+    var out = String(text);
+    out = out.replace(/\{\{c\d+::(.*?)(?:::(.*?))?\}\}/g, function (_m, answer) { return answer || ''; });
+    out = out.replace(/\{\{c\d+::/g, '').replace(/\}\}/g, '');
+    out = out.replace(/\[\.\.\.\]/g, ' blank ');
+    out = out.replace(/<[^>]+>/g, ' ');
+    out = out.replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&quot;/gi, '"').replace(/&#39;/g, "'");
+    return out.replace(/\s+/g, ' ').trim();
+  }
+
+  function textFromButton(button) {
+    var block = button.closest ? button.closest('.text-block') : null;
+    var node = block ? block.querySelector('.sentence, .extra') : null;
+    if (!node) node = button.parentNode ? button.parentNode.querySelector('.sentence, .extra') : null;
+    if (!node) return '';
+    var clone = node.cloneNode(true);
+    var smalls = clone.querySelectorAll('small, .source, .footer');
+    for (var i = 0; i < smalls.length; i++) smalls[i].remove();
+    var blocks = clone.querySelectorAll('pre');
+    for (var j = 0; j < blocks.length; j++) blocks[j].remove();
+    return stripMarkup(clone.textContent || '');
+  }
+
+  function markSpeaking(button, on) {
+    var active = document.querySelectorAll('.speak.is-speaking');
+    for (var n = 0; n < active.length; n++) active[n].classList.remove('is-speaking');
+    if (on) button.classList.add('is-speaking');
+  }
+
+  function speakDevice(button, text) {
+    if (!window.speechSynthesis) return false;
+    cancelSpeech();
+    var utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = 'en-US';
+    utterance.rate = 0.92;
+    markSpeaking(button, true);
+    var stop = function () { markSpeaking(button, false); };
+    utterance.onend = stop;
+    utterance.onerror = stop;
+    speechSynthesis.speak(utterance);
+    return true;
+  }
+
+  function pickVoice(voices, scorer) {
+    var best = null, bestScore = -1;
+    for (var i = 0; i < (voices || []).length; i++) {
+      var s = scorer(voices[i]);
+      if (s > bestScore) { bestScore = s; best = voices[i]; }
+    }
+    return best;
+  }
+
+  function scoreWindowsFallbackVoice(v) {
+    if (!v) return -1;
+    var lang = (v.lang || '').toLowerCase().replace('_', '-');
+    var name = (v.name || '').toLowerCase();
+    if (lang.indexOf('es') === 0) return -1;
+    if (/zira/.test(name)) return 300;
+    if (lang === 'en-us') return 80;
+    if (lang.indexOf('en') === 0) return 50;
+    return -1;
+  }
+
+  function speakWindowsWebFallback(button, text) {
+    if (!window.speechSynthesis) { markSpeaking(button, false); return; }
+    cancelSpeech();
+    var voices = [];
+    try { voices = speechSynthesis.getVoices() || []; } catch (e) { voices = []; }
+    var voice = pickVoice(voices, scoreWindowsFallbackVoice);
+    if (!voice) { markSpeaking(button, false); return; }
+    markSpeaking(button, true);
+    var utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = (voice.lang && voice.lang.indexOf('en') === 0) ? voice.lang : 'en-US';
+    utterance.rate = 0.92;
+    utterance.voice = voice;
+    var stop = function () { markSpeaking(button, false); };
+    utterance.onend = stop;
+    utterance.onerror = stop;
+    speechSynthesis.speak(utterance);
+  }
+
+  function playBlob(button, blob) {
+    cancelSpeech();
+    markSpeaking(button, true);
+    var url = URL.createObjectURL(blob);
+    var audio = new Audio(url);
+    activeAudio = audio;
+    var done = function () {
+      markSpeaking(button, false);
+      try { URL.revokeObjectURL(url); } catch (e) {}
+      if (activeAudio === audio) activeAudio = null;
+    };
+    audio.onended = done;
+    audio.onerror = done;
+    var p = audio.play();
+    if (p && p.catch) p.catch(done);
+  }
+
+  function postSpeak(path, text, ctrl) {
+    return fetch(HELPER + path, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text }),
+      signal: ctrl ? ctrl.signal : undefined,
+      cache: 'no-store'
+    });
+  }
+
+  function handleSpeakResponse(button, r) {
+    if (!r) return Promise.resolve(false);
+    var ct = (r.headers.get('content-type') || '').toLowerCase();
+    if (ct.indexOf('audio') !== -1) {
+      return r.blob().then(function (blob) { playBlob(button, blob); return true; });
+    }
+    return r.json().then(function (j) { return !!(j && j.spoken); }).catch(function () { return !!r.ok; });
+  }
+
+  function speakHelper(button, text, done) {
+    var finished = false;
+    var finish = function (ok) {
+      if (finished) return;
+      finished = true;
+      if (!ok) markSpeaking(button, false);
+      if (done) done(!!ok);
+    };
+    markSpeaking(button, true);
+    function attempt(path, timeoutMs) {
+      var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+      var timer = setTimeout(function () { try { if (ctrl) ctrl.abort(); } catch (e) {} }, timeoutMs);
+      return postSpeak(path, text, ctrl).then(function (r) { clearTimeout(timer); return handleSpeakResponse(button, r); })
+        .catch(function () { clearTimeout(timer); return false; });
+    }
+    fetch(HELPER + '/health', { method: 'GET', cache: 'no-store' }).catch(function () {});
+    attempt('/speak', 12000).then(function (ok) {
+      if (ok) { finish(true); return null; }
+      return new Promise(function (resolve) { setTimeout(resolve, 900); }).then(function () { return attempt('/speak', 12000); });
+    }).then(function (ok) {
+      if (ok === null) return null;
+      if (ok) { finish(true); return null; }
+      return attempt('/zira', 20000);
+    }).then(function (ok) {
+      if (ok === null) return;
+      finish(!!ok);
+    });
+  }
+
+  window.srSpeak = function (button) {
+    if (!button) return;
+    var text = textFromButton(button);
+    if (!text) return;
+    if (useDeviceSpeech) {
+      stripAnkiTts();
+      speakDevice(button, text);
+      return;
+    }
+    cancelSpeech();
+    speakHelper(button, text, function (ok) {
+      if (ok) return;
+      speakWindowsWebFallback(button, text);
+    });
+  };
+
+  cancelSpeech();
+  if (useDeviceSpeech) {
+    stripAnkiTts();
+    setTimeout(stripAnkiTts, 0);
+    setTimeout(stripAnkiTts, 250);
+  }
+})();
+</script>

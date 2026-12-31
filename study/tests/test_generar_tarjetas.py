@@ -131,6 +131,36 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(sorted(item["required"]), sorted(item["properties"]))
 
 
+class NoteStyleTests(unittest.TestCase):
+    folder = Path(__file__).resolve().parents[1] / "anki"
+
+    def read(self, name):
+        return (self.folder / name).read_text(encoding="utf-8")
+
+    def test_light_inline_code_has_no_border_on_either_note_type(self):
+        for name in ("spring-reading-basic.css", "spring-reading-cloze.css"):
+            css = self.read(name)
+            light = css.split(".sentence code, .extra code {")[-1].split("}")[0]
+            self.assertNotIn("border:", light)
+
+    def test_saved_templates_keep_hear_and_skip_java_blocks(self):
+        for name in (
+            "spring-reading-basic-front.html",
+            "spring-reading-basic-back.html",
+            "spring-reading-cloze-front.html",
+            "spring-reading-cloze-back.html",
+        ):
+            self.assertIn("querySelectorAll('pre')", self.read(name))
+        self.assertEqual(self.read("spring-reading-basic-back.html").count("Hear"), 2)
+        self.assertEqual(self.read("spring-reading-cloze-back.html").count("Hear"), 1)
+
+    def test_cloze_answer_uses_the_basic_annotation_colors(self):
+        css = self.read("spring-reading-cloze.css")
+        self.assertNotIn("#238636", css)
+        self.assertIn("#BBB529", css)
+        self.assertIn("white-space: pre-wrap", css)
+
+
 class TagTests(unittest.TestCase):
     def test_base_tags_from_note_page_and_section(self):
         tags = gt.TagBuilder("spring-start-here").base_tags(highlight("a"))

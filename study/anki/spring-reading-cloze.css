@@ -1,0 +1,417 @@
+.card {
+  font-family: -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  color: #1c1915;
+  background:
+    radial-gradient(880px 380px at 50% -8%, rgba(232, 176, 70, 0.30), transparent 62%),
+    radial-gradient(640px 320px at 110% 110%, rgba(95, 184, 122, 0.18), transparent 58%),
+    #f3eee6;
+  box-sizing: border-box;
+  padding: 28px 16px 40px;
+  min-height: 100vh;
+}
+
+.sheet {
+  width: 100%;
+  max-width: 640px;
+  margin: 0 auto;
+  position: relative;
+  overflow: hidden;
+  box-sizing: border-box;
+  background: #fffdf9;
+  border: 1px solid rgba(120, 84, 24, 0.14);
+  border-radius: 24px;
+  padding: 26px 24px 30px;
+  box-shadow: 0 1px 0 rgba(255,255,255,0.9) inset, 0 20px 46px rgba(72,48,12,0.14);
+  text-align: center;
+}
+
+.sheet.is-back { border-color: rgba(31, 143, 82, 0.45); }
+
+.sheet::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 6px;
+  background: #e8b046;
+}
+
+.sheet.is-back::after {
+  background: linear-gradient(90deg, #1f8a4d, #5fb87a 42%, #e8b046);
+}
+
+.kicker { display: flex; justify-content: center; }
+
+.flag {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #8a5a10;
+  background: rgba(232, 176, 70, 0.16);
+  border-radius: 999px;
+  padding: 6px 12px 6px 10px;
+}
+
+.sheet.is-back .flag {
+  color: #1c6b3c;
+  background: rgba(95, 184, 122, 0.18);
+}
+
+.dot { width: 8px; height: 8px; border-radius: 50%; background: #e0a020; }
+.sheet.is-back .dot { background: #2d9a58; }
+
+.text-block { margin-top: 14px; }
+
+.sentence {
+  font-family: Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, serif;
+  font-size: 24px;
+  line-height: 1.55;
+  font-weight: 500;
+  color: #1c1915;
+  margin: 0 0 6px;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+
+/* ===== CLOZE: estilo amarillo IntelliJ Darcula ===== */
+.sheet .cloze,
+.sheet.is-back .cloze {
+  display: inline;
+  font-family: "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.88em;
+  font-weight: 500;
+  padding: 0.12em 0.38em;
+  border-radius: 5px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* Modo claro: tono cálido como las anotaciones/código de Basic */
+.sheet .cloze {
+  color: #9a6700;
+  background: rgba(120, 84, 24, 0.12);
+}
+
+.sheet.is-back .cloze {
+  color: #9a6700;
+  background: rgba(120, 84, 24, 0.12);
+}
+
+/* Evitar doble borde/caja cuando code y cloze están anidados */
+code .cloze,
+.cloze code {
+  font-size: inherit !important;
+  border: 0 !important;
+  background: transparent !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+}
+/* =================================================== */
+
+.extra {
+  margin-top: 4px;
+  text-align: left;
+  font-size: 16.5px;
+  line-height: 1.5;
+  color: #1c1915;
+  overflow-wrap: anywhere;
+}
+
+.extra small {
+  display: block;
+  margin-top: 12px;
+  color: #8a7a5a;
+  font-size: 12px;
+}
+
+/* Código / Annotations estilo IntelliJ Darcula */
+.sentence code, .extra code {
+  font-family: "SF Mono", Consolas, "Liberation Mono", Menlo, monospace;
+  font-size: 0.88em;
+  padding: 0.12em 0.38em;
+  border-radius: 5px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-weight: 500;
+}
+
+.speak {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  border: 1px solid rgba(232, 176, 70, 0.5);
+  background: rgba(232, 176, 70, 0.14);
+  color: #8a5a10;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: 700 11px/1 "Segoe UI", sans-serif;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+
+.sheet.is-back .speak {
+  border-color: rgba(31, 143, 82, 0.4);
+  background: rgba(95, 184, 122, 0.16);
+  color: #1c6b3c;
+}
+
+.speak.is-speaking {
+  background: #1f8f52;
+  border-color: #1f8f52;
+  color: #f5fff8;
+}
+
+/* Hear del bloque extra (más discreto) */
+.extra + .speak {
+  margin-top: 6px;
+  padding: 5px 10px;
+  font-size: 10px;
+  opacity: 0.85;
+}
+
+@media (max-width: 560px) {
+  .card { padding: 18px 12px 28px; }
+  .sheet {
+    padding: 22px 18px 26px;
+    border-radius: 20px;
+  }
+  .sentence { font-size: 20px; }
+  .extra { font-size: 15px; }
+}
+
+/* ===== Modo oscuro ===== */
+body.nightMode .card,
+body.night_mode .card,
+.nightMode .card,
+.night_mode .card {
+  color: #e6edf3;
+  background:
+    radial-gradient(880px 380px at 50% -8%, rgba(210, 153, 34, 0.08), transparent 62%),
+    radial-gradient(640px 320px at 110% 110%, rgba(63, 185, 80, 0.06), transparent 58%),
+    #0d1117;
+}
+
+body.nightMode .sheet,
+body.night_mode .sheet,
+.nightMode .sheet,
+.night_mode .sheet {
+  background: #161b22;
+  border-color: #30363d;
+  box-shadow: 0 20px 46px rgba(0,0,0,0.6);
+}
+
+body.nightMode .sheet.is-back,
+body.night_mode .sheet.is-back,
+.nightMode .sheet.is-back,
+.night_mode .sheet.is-back {
+  border-color: rgba(63, 185, 80, 0.55);
+}
+
+body.nightMode .sentence,
+body.night_mode .sentence,
+.nightMode .sentence,
+.night_mode .sentence {
+  color: #ABFF62;
+}
+
+body.nightMode .extra,
+body.night_mode .extra,
+.nightMode .extra,
+.night_mode .extra {
+  color: #e6edf3;
+}
+
+body.nightMode .extra small,
+body.night_mode .extra small,
+.nightMode .extra small,
+.night_mode .extra small {
+  color: #a1a7b0;
+}
+
+/* Código en claro */
+.sentence code, .extra code {
+  background: rgba(120, 84, 24, 0.12);
+  color: #9a6700;
+}
+
+/* Código en oscuro: annotations Darcula */
+body.nightMode .sentence code,
+body.night_mode .sentence code,
+.nightMode .sentence code,
+.night_mode .sentence code,
+body.nightMode .extra code,
+body.night_mode .extra code,
+.nightMode .extra code,
+.night_mode .extra code {
+  background: rgba(187, 181, 41, 0.15);
+  color: #BBB529;
+  border: 1px solid rgba(187, 181, 41, 0.25);
+}
+
+/* CLOZE en oscuro: amarillo Darcula, igual que las anotaciones */
+body.nightMode .sheet .cloze,
+body.night_mode .sheet .cloze,
+.nightMode .sheet .cloze,
+.night_mode .sheet .cloze {
+  background: rgba(187, 181, 41, 0.15);
+  color: #BBB529;
+  border: 1px solid rgba(187, 181, 41, 0.25);
+}
+
+/* Asegurar que el reset de anidación también aplique en oscuro */
+body.nightMode code .cloze,
+body.night_mode code .cloze,
+.nightMode code .cloze,
+.night_mode code .cloze,
+body.nightMode .cloze code,
+body.night_mode .cloze code,
+.nightMode .cloze code,
+.night_mode .cloze code {
+  background: transparent !important;
+  border: 0 !important;
+  padding: 0 !important;
+}
+
+body.nightMode .speak,
+body.night_mode .speak {
+  border-color: rgba(88, 166, 255, 0.4);
+  background: rgba(88, 166, 255, 0.12);
+  color: #58a6ff;
+}
+body.nightMode .sheet.is-back .speak,
+body.night_mode .sheet.is-back .speak {
+  border-color: rgba(63, 185, 80, 0.4);
+  background: rgba(63, 185, 80, 0.12);
+  color: #ABFF62;
+}
+body.nightMode .speak.is-speaking,
+body.night_mode .speak.is-speaking {
+  background: #1f6feb;
+  border-color: #1f6feb;
+  color: #ffffff;
+}
+
+body.nightMode .extra + .speak,
+body.night_mode .extra + .speak,
+.nightMode .extra + .speak,
+.night_mode .extra + .speak {
+  opacity: 0.8;
+}
+
+/* Logo Spring */
+.sheet .brand {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  width: 32px;
+  height: 32px;
+  color: #6DB33F;
+  opacity: 0.95;
+  pointer-events: none;
+  z-index: 3;
+}
+
+.sheet .brand svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+body.nightMode .sheet .brand,
+body.night_mode .sheet .brand,
+.nightMode .sheet .brand,
+.night_mode .sheet .brand {
+  color: #ABFF62;
+  opacity: 0.9;
+}
+
+@media (max-width: 560px) {
+  .sheet .brand {
+    width: 28px;
+    height: 28px;
+    top: 12px;
+    right: 14px;
+  }
+}
+
+body.nightMode .sheet.is-back .cloze,
+body.night_mode .sheet.is-back .cloze,
+.nightMode .sheet.is-back .cloze,
+.night_mode .sheet.is-back .cloze {
+  background: rgba(187, 181, 41, 0.15);
+  color: #BBB529;
+  border: 1px solid rgba(187, 181, 41, 0.25);
+}
+
+/* Java example */
+pre {
+  margin: 12px 0 0;
+  text-align: left;
+  max-width: 100%;
+  overflow-x: hidden;
+  touch-action: pan-y;
+}
+pre code.language-java {
+  display: block;
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #2b2b2b;
+  color: #a9b7c6;
+  font-family: Consolas, "SF Mono", Menlo, monospace;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  touch-action: pan-y;
+}
+
+/* Java token colors stay visible in night mode */
+pre code.language-java,
+body.nightMode .extra pre code.language-java,
+body.night_mode .extra pre code.language-java,
+.nightMode .extra pre code.language-java,
+.night_mode .extra pre code.language-java,
+body.nightMode .sentence pre code.language-java,
+body.night_mode .sentence pre code.language-java,
+.nightMode .sentence pre code.language-java,
+.night_mode .sentence pre code.language-java {
+  background: #2b2b2b;
+  color: #a9b7c6;
+  border: 0;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+pre code.language-java span {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-weight: inherit;
+}
+
+@media (max-width: 560px) {
+  pre code.language-java,
+  body.nightMode .extra pre code.language-java,
+  body.night_mode .extra pre code.language-java,
+  .nightMode .extra pre code.language-java,
+  .night_mode .extra pre code.language-java,
+  body.nightMode .sentence pre code.language-java,
+  body.night_mode .sentence pre code.language-java,
+  .nightMode .sentence pre code.language-java,
+  .night_mode .sentence pre code.language-java {
+    font-size: 12px;
+    padding: 8px 10px;
+  }
+}
