@@ -166,6 +166,10 @@ class SpeechTextTests(unittest.TestCase):
     def test_address_in_inline_code_is_still_announced_as_a_link(self):
         self.assertEqual(spoken(["Open `http://localhost:8080/home` now."]), ["Open link now."])
 
+    def test_multiplication_sign_and_comparisons_in_prose_are_kept(self):
+        lines = ["The area is 2 * 3 and a*b, *not* a == b or c == d."]
+        self.assertEqual(spoken(lines), ["The area is 2 * 3 and a*b, not a == b or c == d."])
+
     def test_chunks_respect_maximum_length_and_keep_all_text(self):
         builder = SpeechTextBuilder()
         paragraphs = [SpokenParagraph("word " * 200, line) for line in range(10)]

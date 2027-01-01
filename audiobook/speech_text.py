@@ -17,7 +17,7 @@ HTML_TAG = re.compile(r"<[^>]+>")
 URL = re.compile(r"https?://[^\s\x00]+")
 CODE_SPAN = re.compile(r"`([^`]+)`")
 CODE_SLOT = re.compile(r"\x00(\d+)\x00")
-EMPHASIS = re.compile(r"\*\*|__|`|(?<!\w)\*|\*(?!\w)|(?<!\w)_|_(?!\w)")
+EMPHASIS = re.compile(r"\*\*|__|`|(?<!\w)\*(?!\s)|(?<!\s)\*(?!\w)|(?<!\w)_|_(?!\w)")
 HIGHLIGHT = re.compile(r"==(?=\S)(.+?)(?<=\S)==")
 EMOJI = r"\U0001F000-\U0001FAFF\u203C\u2049\u2139\u231A\u231B\u23E9-\u23FA\u2600-\u27BF\u2B00-\u2BFF\u20E3\uFE0F\u200D"
 LEADING_EMOJI = re.compile(rf"^[{EMOJI}\s]+")
