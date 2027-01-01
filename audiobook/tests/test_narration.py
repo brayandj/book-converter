@@ -30,6 +30,10 @@ def chunk_of(*paragraphs):
     return Chunk(tuple(SpokenParagraph(text, line) for text, line in paragraphs))
 
 
+def spoken(lines):
+    return [paragraph.text for paragraph in SpeechTextBuilder().paragraphs(lines)]
+
+
 class NarratorTests(unittest.TestCase):
     def test_time_of_second_chunk_is_shifted_by_first_chunk_duration(self):
         first = chunk_of(("Hello world. Second sentence.", 4))
@@ -97,6 +101,20 @@ class SpeechTextTests(unittest.TestCase):
         lines = ["| Name | Value |", "|------|-------|", "| port | 8080 |"]
         paragraphs = SpeechTextBuilder().paragraphs(lines)
         self.assertEqual([p.text for p in paragraphs], ["Name, Value", "port, 8080"])
+
+    def test_block_id_lines_are_not_spoken(self):
+        self.assertEqual(spoken(["^Listing-9-6", "  ^listing-8-10  ", "- ^abc123"]), [])
+
+    def test_block_id_at_the_end_of_a_line_is_not_spoken(self):
+        lines = [
+            "Using `@ComponentScan` we scan. ^22f174514b31",
+            "- ==A list highlight.== ^62f8bc4e097b",
+            "## A title ^abc123",
+        ]
+        self.assertEqual(spoken(lines), ["Using @ComponentScan we scan.", "A list highlight.", "A title."])
+
+    def test_caret_that_is_not_a_block_id_is_spoken(self):
+        self.assertEqual(spoken(["2 ^ 3 is not a block id, neither is a^b"]), ["2 ^ 3 is not a block id, neither is a^b"])
 
     def test_chunks_respect_maximum_length_and_keep_all_text(self):
         builder = SpeechTextBuilder()

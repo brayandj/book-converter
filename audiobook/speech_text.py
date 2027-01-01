@@ -3,6 +3,7 @@ import re
 from dataclasses import dataclass
 
 BLOCK_ID = re.compile(r"^\^[A-Za-z0-9_-]+\s*$")
+TRAILING_BLOCK_ID = re.compile(r"(?<=\s)\^[A-Za-z0-9_-]+\s*$")
 BLOCK_WIKILINK = re.compile(r"\[\[#\^[^\]|]+\|?([^\]]*)\]\]")
 FENCE = "```"
 PAGE_HEADING = re.compile(r"^###### Página \d+$")
@@ -106,6 +107,7 @@ class SpeechTextBuilder:
         return ", ".join(cell for cell in cells if cell)
 
     def _speakable(self, line):
+        line = TRAILING_BLOCK_ID.sub("", line)
         stripped = line.strip()
         if (
             not stripped
