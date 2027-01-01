@@ -24,6 +24,7 @@
   var isWindowsDesktop = isDesktopAnki && /Windows/i.test(ua);
   var useDeviceSpeech = !isWindowsDesktop;
   var HELPER = 'http://127.0.0.1:18765';
+  var APPLE_VOICE = '';
   var activeAudio = null;
 
   function cancelSpeech() {
@@ -70,18 +71,46 @@
     if (on) button.classList.add('is-speaking');
   }
 
-  function speakDevice(button, text) {
-    if (!window.speechSynthesis) return false;
+  function speakDevice(button, text, done) {
+    if (!window.speechSynthesis) {
+      if (done) done(false);
+      return;
+    }
     cancelSpeech();
+    var voices = [];
+    try { voices = speechSynthesis.getVoices() || []; } catch (e) { voices = []; }
+    var chosen = null;
+    if (APPLE_VOICE) {
+      var wanted = APPLE_VOICE.toLowerCase();
+      for (var i = 0; i < voices.length; i++) {
+        if ((voices[i].name || '').toLowerCase() === wanted) { chosen = voices[i]; break; }
+      }
+      if (!chosen) {
+        if (done) done(false);
+        return;
+      }
+    }
     var utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = 'en-US';
     utterance.rate = 0.92;
+    if (chosen) utterance.voice = chosen;
     markSpeaking(button, true);
-    var stop = function () { markSpeaking(button, false); };
-    utterance.onend = stop;
-    utterance.onerror = stop;
-    speechSynthesis.speak(utterance);
-    return true;
+    var finished = false;
+    var fail = function () {
+      if (finished) return;
+      finished = true;
+      markSpeaking(button, false);
+      if (done) done(false);
+    };
+    utterance.onend = function () {
+      if (finished) return;
+      finished = true;
+      markSpeaking(button, false);
+      if (done) done(true);
+    };
+    utterance.onerror = fail;
+    try { speechSynthesis.speak(utterance); }
+    catch (e) { fail(); }
   }
 
   function pickVoice(voices, scorer) {
@@ -270,8 +299,8 @@
     if (!text) return;
     if (useDeviceSpeech) {
       stripAnkiTts();
-      playSavedVoice(button, text, function (ok) {
-        if (!ok) speakDevice(button, text);
+      speakDevice(button, text, function (ok) {
+        if (!ok) playSavedVoice(button, text);
       });
       return;
     }

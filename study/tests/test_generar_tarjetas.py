@@ -160,9 +160,11 @@ class NoteStyleTests(unittest.TestCase):
             "spring-reading-cloze-back.html",
         ):
             template = self.read(name)
-            self.assertIn("playSavedVoice(button, text", template)
+            self.assertIn("var APPLE_VOICE = '';", template)
+            self.assertIn("speakDevice(button, text, function (ok)", template)
+            self.assertIn("if (!ok) playSavedVoice(button, text);", template)
             self.assertIn("sr_jenny_", template)
-            self.assertIn("speakDevice(button, text)", template)
+            self.assertLess(template.index("speakDevice(button, text, function (ok)"), template.index("if (!ok) playSavedVoice(button, text);"))
 
     def test_cloze_answer_uses_the_basic_annotation_colors(self):
         css = self.read("spring-reading-cloze.css")
