@@ -764,9 +764,11 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("tarjetas nuevas: 1", text)
         anki = FakeTransport({"result": None, "error": None}, {"result": 55, "error": None})
-        code, text = self.run_main("enviar", "--estudio", str(self.folder), transport=anki)
+        with mock.patch.object(gt, "refresh_iphone_voice") as voice:
+            code, text = self.run_main("enviar", "--estudio", str(self.folder), transport=anki)
         self.assertEqual(code, 0)
         self.assertIn("Enviadas: 1", text)
+        voice.assert_called_once_with(gt.ANKI_URL)
         code, text = self.run_main("resumen", "--estudio", str(self.folder))
         self.assertIn("sent=1", text)
         self.assertIn("procesados: 1", text)
