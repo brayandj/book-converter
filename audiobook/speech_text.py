@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 BLOCK_ID = re.compile(r"^\^[A-Za-z0-9_-]+\s*$")
 TRAILING_BLOCK_ID = re.compile(r"(?<=\s)\^[A-Za-z0-9_-]+\s*$")
-BLOCK_WIKILINK = re.compile(r"\[\[#\^[^\]|]+\|?([^\]]*)\]\]")
+BLOCK_WIKILINK = re.compile(r"\[\[[^\]|#]*#\^[^\]|]+(?:\|([^\]]*))?\]\]")
 FENCE = "```"
 PAGE_HEADING = re.compile(r"^###### Página \d+$")
 NAVIGATION_LINE = re.compile(r"^\[\[.*\]\]( · \[\[.*\]\])*$")
@@ -108,6 +108,8 @@ class SpeechTextBuilder:
 
     def _speakable(self, line):
         line = TRAILING_BLOCK_ID.sub("", line)
+        # Before the navigation check, which would otherwise drop a line that is only a block link.
+        line = BLOCK_WIKILINK.sub(lambda match: (match.group(1) or "").strip(), line)
         stripped = line.strip()
         if (
             not stripped
@@ -122,7 +124,6 @@ class SpeechTextBuilder:
         if not text.strip():
             return ""
         text = IMAGE.sub("", text)
-        text = BLOCK_WIKILINK.sub(lambda m: m.group(1).strip(), text)
         text = WIKILINK.sub(lambda match: match.group(2) or match.group(1), text)
         text = MARKDOWN_LINK.sub(r"\1", text)
         text = URL.sub(self._link_announcement, HTML_TAG.sub("", text))

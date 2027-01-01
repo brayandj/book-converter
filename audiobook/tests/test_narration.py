@@ -116,6 +116,17 @@ class SpeechTextTests(unittest.TestCase):
     def test_caret_that_is_not_a_block_id_is_spoken(self):
         self.assertEqual(spoken(["2 ^ 3 is not a block id, neither is a^b"]), ["2 ^ 3 is not a block id, neither is a^b"])
 
+    def test_block_link_is_read_as_its_alias(self):
+        lines = [
+            "[[#^Listing-9-6|Show previous code snippet]]",
+            "[[#^Listing-9-6| Show the previous code snippet]]",
+            "See [[Chapter#^Listing-9-6|the listing]] again.",
+        ]
+        self.assertEqual(spoken(lines), ["Show previous code snippet", "Show the previous code snippet", "See the listing again."])
+
+    def test_block_link_without_alias_is_not_spoken(self):
+        self.assertEqual(spoken(["[[#^Listing-9-6]]", "[[Chapter#^Listing-9-6]]", "- [[#^Listing-9-6]]"]), [])
+
     def test_chunks_respect_maximum_length_and_keep_all_text(self):
         builder = SpeechTextBuilder()
         paragraphs = [SpokenParagraph("word " * 200, line) for line in range(10)]
