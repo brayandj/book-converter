@@ -171,7 +171,18 @@ class NoteStyleTests(unittest.TestCase):
                 r'Hear</button>\s*<button type="button" class="voice-switch" onclick="srSwitchVoice\(\)" hidden>',
             )
         for name in ("spring-reading-basic.css", "spring-reading-cloze.css"):
-            self.assertIn(".voice-switch[hidden] { display: none; }", self.read(name))
+            css = self.read(name)
+            self.assertIn(".voice-switch[hidden] { display: none; }", css)
+            block = css.split(".voice-switch {")[1].split("}")[0]
+            self.assertIn("border: 0;", block)
+            self.assertIn("background: none;", block)
+            self.assertIn("font: 500 10px/1.2", block)
+            self.assertIn("position: absolute;", block)
+            self.assertNotIn("border: 1px solid", block)
+            self.assertNotIn("padding: 6px 10px;", block)
+            self.assertIn("min-width: 44px;", css)
+            self.assertIn("height: 44px;", css)
+            self.assertIn(".speak {\n  display: inline-flex;", css)
 
     @unittest.skipUnless(shutil.which("node"), "Node no está instalado")
     def test_hear_plays_the_chosen_voice_in_the_real_template_script(self):

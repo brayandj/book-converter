@@ -63,7 +63,10 @@
 .dot { width: 8px; height: 8px; border-radius: 50%; background: #e0a020; }
 .sheet.is-back .dot { background: #2d9a58; }
 
-.text-block { margin-top: 14px; }
+.text-block {
+  margin-top: 14px;
+  position: relative;
+}
 
 .sentence {
   font-family: Georgia, "Iowan Old Style", "Palatino Linotype", Palatino, serif;
@@ -145,16 +148,36 @@
 }
 
 .voice-switch {
+  position: absolute;
+  right: 0;
+  bottom: 0;
   display: inline-flex;
   align-items: center;
-  margin: 8px 0 0 4px;
-  border: 1px solid rgba(120, 84, 24, 0.2);
-  background: transparent;
-  color: #75664a;
-  border-radius: 999px;
-  padding: 6px 10px;
-  font: 600 11px/1 "Segoe UI", sans-serif;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  min-height: 25px;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: #8a7a5a;
+  border-radius: 0;
+  padding: 0;
+  font: 500 10px/1.2 "Segoe UI", sans-serif;
+  letter-spacing: 0.01em;
   cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  white-space: nowrap;
+}
+.voice-switch::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 100%;
+  min-width: 44px;
+  height: 44px;
+  transform: translate(-50%, -50%);
 }
 .voice-switch[hidden] { display: none; }
 
@@ -286,7 +309,8 @@ body.nightMode .voice-switch,
 body.night_mode .voice-switch,
 .nightMode .voice-switch,
 .night_mode .voice-switch {
-  border-color: #30363d;
+  border: 0;
+  background: none;
   color: #a1a7b0;
 }
 
