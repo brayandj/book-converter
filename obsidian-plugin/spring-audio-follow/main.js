@@ -1,6 +1,15 @@
 const { Plugin, PluginSettingTab, Setting, Notice, MarkdownView, TFile, Platform, setIcon } = require("obsidian");
 
-const HIGHLIGHT_NAME = "spring-audio-current";
+const HIGHLIGHT_NAMES = { sentence: "spring-audio-sentence", spoken: "spring-audio-spoken", word: "spring-audio-word" };
+const HIGHLIGHT_PRIORITIES = { sentence: 0, spoken: 1, word: 2 };
+const WORD_BASE_WEIGHT = 2;
+const SOFT_PAUSE_WEIGHT = 5;
+const HARD_PAUSE_WEIGHT = 6;
+const SOFT_PAUSE = /[,][”"')\]]*$/;
+const HARD_PAUSE = /[;:—–][”"')\]]*$/;
+const MAXIMUM_FRACTION = 0.999;
+const COMFORT_BAND_TOP = 0.12;
+const COMFORT_BAND_BOTTOM = 0.58;
 const NORMAL_CHARACTER = /^[a-z0-9]$/;
 const PLAYBACK_RATES = [0.8, 1, 1.15, 1.25, 1.5, 1.75, 2];
 const SKIP_BACK_SECONDS = 15;
@@ -18,12 +27,17 @@ const UI_INTERVAL_MS = 250;
 const REMAP_DELAY_MS = 300;
 const SLIDER_STEPS = 1000;
 const TIMING_VERSION = 1;
+const MEDIA_SESSION_SKIP_SECONDS = 10;
+const HIGHLIGHT_STYLES = ["soft", "text", "underline"];
+const STYLE_CLASSES = HIGHLIGHT_STYLES.map((name) => `spring-audio-style-${name}`);
 
 const DEFAULT_SETTINGS = {
   audioFolder: "audio",
   dimText: true,
   autoScroll: true,
   seekOnTap: "double",
+  highlightStyle: "soft",
+  highlightColor: "",
   playbackRate: 1,
   bottomOffset: null,
   positions: {},
@@ -192,6 +206,80 @@ class CueTimeline {
   }
 }
 
+class WordSchedule {
+  constructor(text) {
+    this.offsets = [];
+    this.lengths = [];
+    this.cumulative = [0];
+    let offset = 0;
+    text.split(/\s+/).forEach((token) => {
+      const length = normalizeText(token).length;
+      if (length === 0) {
+        return;
+      }
+      this.offsets.push(offset);
+      this.lengths.push(length);
+      offset += length;
+      const weight = length + WORD_BASE_WEIGHT + WordSchedule.pauseWeight(token);
+      this.cumulative.push(this.cumulative[this.cumulative.length - 1] + weight);
+    });
+    this.total = this.cumulative[this.cumulative.length - 1];
+  }
+
+  static pauseWeight(token) {
+    if (HARD_PAUSE.test(token)) {
+      return HARD_PAUSE_WEIGHT;
+    }
+    return SOFT_PAUSE.test(token) ? SOFT_PAUSE_WEIGHT : 0;
+  }
+
+  get wordCount() {
+    return this.offsets.length;
+  }
+
+  indexAt(fraction) {
+    if (this.wordCount === 0) {
+      return -1;
+    }
+    const target = Math.min(Math.max(fraction, 0), MAXIMUM_FRACTION) * this.total;
+    let low = 0;
+    let high = this.wordCount - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (this.cumulative[middle] <= target) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return low;
+  }
+
+  startFraction(index) {
+    return this.total === 0 ? 0 : this.cumulative[index] / this.total;
+  }
+
+  wordAtOffset(offset) {
+    let low = 0;
+    let high = Math.max(0, this.wordCount - 1);
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (this.offsets[middle] <= offset) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return low;
+  }
+
+  span(index, sentenceSpan) {
+    const start = Math.min(sentenceSpan.start + this.offsets[index], sentenceSpan.end - 1);
+    const end = Math.min(sentenceSpan.start + this.offsets[index] + this.lengths[index], sentenceSpan.end);
+    return { start, end: Math.max(end, start + 1) };
+  }
+}
+
 class SpanIndex {
   constructor(spans) {
     this.items = [];
@@ -224,15 +312,25 @@ class HighlightPainter {
     this.supported = typeof CSS !== "undefined" && Boolean(CSS.highlights) && typeof Highlight !== "undefined";
   }
 
-  paint(range) {
-    if (this.supported) {
-      CSS.highlights.set(HIGHLIGHT_NAME, new Highlight(range));
+  paint(ranges) {
+    if (!this.supported) {
+      return;
     }
+    Object.keys(HIGHLIGHT_NAMES).forEach((key) => {
+      const range = ranges[key];
+      if (!range) {
+        CSS.highlights.delete(HIGHLIGHT_NAMES[key]);
+        return;
+      }
+      const highlight = new Highlight(range);
+      highlight.priority = HIGHLIGHT_PRIORITIES[key];
+      CSS.highlights.set(HIGHLIGHT_NAMES[key], highlight);
+    });
   }
 
   clear() {
     if (this.supported) {
-      CSS.highlights.delete(HIGHLIGHT_NAME);
+      Object.values(HIGHLIGHT_NAMES).forEach((name) => CSS.highlights.delete(name));
     }
   }
 }
@@ -268,6 +366,10 @@ class ScrollFollower {
       return;
     }
     const box = this.container.getBoundingClientRect();
+    const ratio = (rect.top - box.top) / box.height;
+    if (!force && ratio >= COMFORT_BAND_TOP && ratio <= COMFORT_BAND_BOTTOM) {
+      return;
+    }
     const delta = rect.top - (box.top + box.height * SCROLL_TARGET_RATIO);
     if (Math.abs(delta) >= 2) {
       this.container.scrollBy({ top: delta, behavior: "smooth" });
@@ -340,6 +442,9 @@ class PlayerBar {
   constructor(host, bottomOffset, handlers) {
     this.handlers = handlers;
     this.dragging = false;
+    this.renderedPlaying = null;
+    this.renderedRate = null;
+    this.renderedLabel = null;
     this.element = document.createElement("div");
     this.element.className = "spring-audio-bar";
     this.element.style.setProperty("--spring-audio-bottom-offset", `${bottomOffset}px`);
@@ -388,10 +493,20 @@ class PlayerBar {
   }
 
   render(state) {
-    this.playButton.replaceChildren();
-    setIcon(this.playButton, state.playing ? "pause" : "play");
-    this.rateButton.textContent = `${state.rate}×`;
-    this.timeLabel.textContent = `${formatTime(state.time)} / ${formatTime(state.duration)}`;
+    if (state.playing !== this.renderedPlaying) {
+      this.playButton.replaceChildren();
+      setIcon(this.playButton, state.playing ? "pause" : "play");
+      this.renderedPlaying = state.playing;
+    }
+    if (state.rate !== this.renderedRate) {
+      this.rateButton.textContent = `${state.rate}×`;
+      this.renderedRate = state.rate;
+    }
+    const label = `${formatTime(state.time)} / ${formatTime(state.duration)}`;
+    if (label !== this.renderedLabel) {
+      this.timeLabel.textContent = label;
+      this.renderedLabel = label;
+    }
     if (!this.dragging && state.duration > 0) {
       this.slider.value = String(Math.round((state.time / state.duration) * SLIDER_STEPS));
     }
@@ -422,6 +537,8 @@ class AudioSession {
     this.follower = null;
     this.tapSeeker = null;
     this.currentIndex = -2;
+    this.currentWord = -2;
+    this.schedules = new Map();
     this.frame = null;
     this.lastUiUpdate = 0;
     this.lastSave = 0;
@@ -447,7 +564,7 @@ class AudioSession {
   bindAudioEvents() {
     this.audio.addEventListener("play", () => {
       this.hasStarted = true;
-      this.applyDimming();
+      this.applyAppearance();
       this.startLoop();
       this.renderBar();
     });
@@ -460,7 +577,7 @@ class AudioSession {
       this.audio.playbackRate = this.plugin.settings.playbackRate;
       this.renderBar();
     });
-    this.audio.addEventListener("seeked", () => this.syncHighlight(true));
+    this.audio.addEventListener("seeked", () => this.update(this.audio.paused ? "quiet" : "playing"));
   }
 
   bindMediaSession() {
@@ -468,10 +585,23 @@ class AudioSession {
       return;
     }
     navigator.mediaSession.metadata = new MediaMetadata({ title: this.file.basename, artist: "Spring Start Here" });
-    navigator.mediaSession.setActionHandler("play", () => this.audio.play());
-    navigator.mediaSession.setActionHandler("pause", () => this.audio.pause());
-    navigator.mediaSession.setActionHandler("seekbackward", () => this.skip(-SKIP_BACK_SECONDS));
-    navigator.mediaSession.setActionHandler("seekforward", () => this.skip(SKIP_FORWARD_SECONDS));
+    this.setMediaHandler("play", () => this.audio.play());
+    this.setMediaHandler("pause", () => this.audio.pause());
+    this.setMediaHandler("seekbackward", (details) => this.skip(-((details && details.seekOffset) || MEDIA_SESSION_SKIP_SECONDS)));
+    this.setMediaHandler("seekforward", (details) => this.skip((details && details.seekOffset) || MEDIA_SESSION_SKIP_SECONDS));
+    this.setMediaHandler("seekto", (details) => {
+      if (details && details.seekTime !== undefined) {
+        this.audio.currentTime = details.seekTime;
+      }
+    });
+  }
+
+  setMediaHandler(action, handler) {
+    try {
+      navigator.mediaSession.setActionHandler(action, handler);
+    } catch (error) {
+      console.warn("Spring Audio Follow: acción no disponible", action);
+    }
   }
 
   restorePosition() {
@@ -523,7 +653,7 @@ class AudioSession {
     }
     const step = () => {
       this.frame = null;
-      this.syncHighlight(false);
+      this.update("playing");
       const now = Date.now();
       if (now - this.lastUiUpdate >= UI_INTERVAL_MS) {
         this.lastUiUpdate = now;
@@ -558,7 +688,7 @@ class AudioSession {
     this.tapSeeker = new TapSeeker(preview, this.plugin.settings.seekOnTap, (x, y) => this.seekToPoint(x, y));
     this.observer = new MutationObserver(() => this.scheduleRemap());
     this.observer.observe(preview, { childList: true, subtree: true, characterData: true });
-    this.applyDimming();
+    this.applyAppearance();
   }
 
   detach() {
@@ -571,9 +701,7 @@ class AudioSession {
     if (this.tapSeeker) {
       this.tapSeeker.dispose();
     }
-    if (this.preview) {
-      this.preview.classList.remove("spring-audio-dim");
-    }
+    this.clearAppearance();
     this.observer = null;
     this.follower = null;
     this.tapSeeker = null;
@@ -587,13 +715,36 @@ class AudioSession {
       this.stream = null;
       this.spanIndex = null;
       this.currentIndex = -2;
-      this.syncHighlight(true);
+      this.currentWord = -2;
+      this.update("quiet");
     }, REMAP_DELAY_MS);
   }
 
-  applyDimming() {
+  applyAppearance() {
+    if (!this.preview) {
+      return;
+    }
+    const settings = this.plugin.settings;
+    this.preview.classList.remove(...STYLE_CLASSES);
+    this.preview.classList.add(`spring-audio-style-${settings.highlightStyle}`);
+    this.preview.classList.toggle("spring-audio-dim", settings.dimText && this.hasStarted);
+    if (settings.highlightColor) {
+      this.preview.style.setProperty("--spring-audio-accent", settings.highlightColor);
+    } else {
+      this.preview.style.removeProperty("--spring-audio-accent");
+    }
+  }
+
+  clearAppearance() {
     if (this.preview) {
-      this.preview.classList.toggle("spring-audio-dim", this.plugin.settings.dimText && this.hasStarted);
+      this.preview.classList.remove("spring-audio-dim", ...STYLE_CLASSES);
+      this.preview.style.removeProperty("--spring-audio-accent");
+    }
+  }
+
+  setSeekMode(mode) {
+    if (this.tapSeeker) {
+      this.tapSeeker.mode = mode;
     }
   }
 
@@ -614,38 +765,71 @@ class AudioSession {
     return this.stream.entries.length > 0;
   }
 
-  syncHighlight(force) {
-    const index = this.timeline.indexAt(this.audio.currentTime);
-    if (force || index !== this.currentIndex) {
-      this.showCue(index, force);
+  update(mode) {
+    const time = this.audio.currentTime;
+    const cueIndex = this.timeline.indexAt(time);
+    const wordIndex = this.wordIndexAt(cueIndex, time);
+    const changed = cueIndex !== this.currentIndex || wordIndex !== this.currentWord;
+    if (!changed && mode !== "force") {
+      return;
     }
+    this.currentIndex = cueIndex;
+    this.currentWord = wordIndex;
+    this.render(mode);
   }
 
-  showCue(index, force) {
-    this.currentIndex = index;
-    if (index < 0 || !this.ensureMapping()) {
+  scheduleFor(cueIndex) {
+    let schedule = this.schedules.get(cueIndex);
+    if (!schedule) {
+      schedule = new WordSchedule(this.cues[cueIndex].text);
+      this.schedules.set(cueIndex, schedule);
+    }
+    return schedule;
+  }
+
+  wordIndexAt(cueIndex, time) {
+    if (cueIndex < 0) {
+      return -1;
+    }
+    const cue = this.cues[cueIndex];
+    const duration = Math.max(cue.end - cue.start, 0.001);
+    return this.scheduleFor(cueIndex).indexAt((time - cue.start) / duration);
+  }
+
+  render(mode) {
+    if (this.currentIndex < 0 || !this.ensureMapping()) {
       this.painter.clear();
       return;
     }
-    const span = this.spans[index];
+    const span = this.spans[this.currentIndex];
     if (!span) {
       this.painter.clear();
       return;
     }
-    const range = this.createRange(span);
-    if (!range) {
+    const sentence = this.createRange(span.start, span.end);
+    if (!sentence) {
       this.scheduleRemap();
       return;
     }
-    this.painter.paint(range);
-    if (this.plugin.settings.autoScroll) {
-      this.follower.follow(range, force === true);
+    const ranges = { sentence };
+    if (this.currentWord >= 0) {
+      const word = this.scheduleFor(this.currentIndex).span(this.currentWord, span);
+      ranges.spoken = this.createRange(span.start, word.end);
+      ranges.word = this.createRange(word.start, word.end);
+    }
+    this.painter.paint(ranges);
+    const follows = mode === "force" || (mode === "playing" && this.plugin.settings.autoScroll);
+    if (follows) {
+      this.follower.follow(ranges.word || sentence, mode === "force");
     }
   }
 
-  createRange(span) {
-    const start = this.stream.locateStart(span.start);
-    const end = this.stream.locateEnd(span.end);
+  createRange(startIndex, endIndex) {
+    if (endIndex <= startIndex) {
+      return null;
+    }
+    const start = this.stream.locateStart(startIndex);
+    const end = this.stream.locateEnd(endIndex);
     if (!start.node.isConnected || !end.node.isConnected) {
       return null;
     }
@@ -665,22 +849,28 @@ class AudioSession {
     if (cueIndex < 0) {
       return;
     }
-    this.audio.currentTime = this.cues[cueIndex].start + 0.01;
+    const cue = this.cues[cueIndex];
+    const schedule = this.scheduleFor(cueIndex);
+    const wordIndex = schedule.wordAtOffset(Math.max(0, streamIndex - this.spans[cueIndex].start));
+    this.audio.currentTime = cue.start + schedule.startFraction(wordIndex) * (cue.end - cue.start) + 0.01;
     if (this.audio.paused) {
       this.audio.play().catch(() => new Notice("No se pudo reproducir el audio."));
     }
+    this.update("playing");
   }
 
   recenter() {
     this.currentIndex = -2;
-    this.syncHighlight(true);
+    this.currentWord = -2;
+    this.update("force");
   }
 
   onLayoutChange() {
     this.stream = null;
     this.spanIndex = null;
     this.currentIndex = -2;
-    this.syncHighlight(true);
+    this.currentWord = -2;
+    this.update("quiet");
   }
 
   destroy() {
@@ -718,13 +908,47 @@ class SpringAudioSettingTab extends PluginSettingTab {
         })
       );
     new Setting(containerEl)
+      .setName("Estilo del resaltado")
+      .setDesc("Cómo se marca la frase que suena.")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOptions({ soft: "Fondo suave", text: "Solo texto", underline: "Subrayado" })
+          .setValue(this.plugin.settings.highlightStyle)
+          .onChange(async (value) => {
+            this.plugin.settings.highlightStyle = value;
+            await this.plugin.saveSettings();
+            this.plugin.applyAppearance();
+          })
+      );
+    new Setting(containerEl)
+      .setName("Color del resaltado")
+      .setDesc("Por defecto usa el color de acento de tu tema.")
+      .addColorPicker((picker) =>
+        picker.setValue(this.plugin.settings.highlightColor || "#6c8cd5").onChange(async (value) => {
+          this.plugin.settings.highlightColor = value;
+          await this.plugin.saveSettings();
+          this.plugin.applyAppearance();
+        })
+      )
+      .addExtraButton((button) =>
+        button
+          .setIcon("rotate-ccw")
+          .setTooltip("Usar el color del tema")
+          .onClick(async () => {
+            this.plugin.settings.highlightColor = "";
+            await this.plugin.saveSettings();
+            this.plugin.applyAppearance();
+            this.display();
+          })
+      );
+    new Setting(containerEl)
       .setName("Atenuar el resto del texto")
       .setDesc("Solo la frase que suena se ve con el color normal.")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.dimText).onChange(async (value) => {
           this.plugin.settings.dimText = value;
           await this.plugin.saveSettings();
-          this.plugin.refreshSession();
+          this.plugin.applyAppearance();
         })
       );
     new Setting(containerEl)
@@ -745,7 +969,7 @@ class SpringAudioSettingTab extends PluginSettingTab {
           .onChange(async (value) => {
             this.plugin.settings.seekOnTap = value;
             await this.plugin.saveSettings();
-            this.plugin.refreshSession();
+            this.plugin.applySeekMode();
           })
       );
     new Setting(containerEl)
@@ -835,11 +1059,15 @@ class SpringAudioFollowPlugin extends Plugin {
     await this.openSession(view, false);
   }
 
-  refreshSession() {
-    const view = this.session ? this.session.view : null;
-    this.closeSession();
-    if (view) {
-      this.openSession(view, false);
+  applyAppearance() {
+    if (this.session) {
+      this.session.applyAppearance();
+    }
+  }
+
+  applySeekMode() {
+    if (this.session) {
+      this.session.setSeekMode(this.settings.seekOnTap);
     }
   }
 
@@ -900,4 +1128,4 @@ class SpringAudioFollowPlugin extends Plugin {
 }
 
 module.exports = SpringAudioFollowPlugin;
-module.exports.internals = { normalizeText, TextStream, CueMapper, CueTimeline, SpanIndex, formatTime, AudioSession, TapSeeker };
+module.exports.internals = { normalizeText, TextStream, CueMapper, CueTimeline, SpanIndex, WordSchedule, formatTime, AudioSession, TapSeeker };

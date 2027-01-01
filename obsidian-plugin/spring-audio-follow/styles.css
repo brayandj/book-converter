@@ -52,7 +52,42 @@
   transition: color 0.25s ease;
 }
 
-::highlight(spring-audio-current) {
+.markdown-preview-view.spring-audio-style-soft,
+.markdown-preview-view.spring-audio-style-text:not(.spring-audio-dim) {
+  --spring-audio-spoken-bg: var(--background-modifier-hover);
+  --spring-audio-word-bg: var(--background-modifier-active-hover);
+}
+
+@supports (background-color: color-mix(in srgb, red 50%, transparent)) {
+  .markdown-preview-view.spring-audio-style-soft,
+  .markdown-preview-view.spring-audio-style-text:not(.spring-audio-dim) {
+    --spring-audio-spoken-bg: color-mix(in srgb, var(--spring-audio-accent, var(--interactive-accent)) 14%, transparent);
+    --spring-audio-word-bg: color-mix(in srgb, var(--spring-audio-accent, var(--interactive-accent)) 42%, transparent);
+  }
+}
+
+.markdown-preview-view.spring-audio-style-text.spring-audio-dim {
+  --spring-audio-sentence-color: var(--text-muted);
+  --spring-audio-word-color: var(--spring-audio-accent, var(--interactive-accent));
+}
+
+.markdown-preview-view.spring-audio-style-underline {
+  --spring-audio-word-line: underline;
+}
+
+::highlight(spring-audio-sentence) {
+  color: var(--spring-audio-sentence-color, var(--text-normal));
+}
+
+::highlight(spring-audio-spoken) {
   color: var(--text-normal);
-  background-color: var(--text-highlight-bg);
+  background-color: var(--spring-audio-spoken-bg, transparent);
+}
+
+::highlight(spring-audio-word) {
+  color: var(--spring-audio-word-color, var(--text-normal));
+  background-color: var(--spring-audio-word-bg, transparent);
+  text-decoration-line: var(--spring-audio-word-line, none);
+  text-decoration-color: var(--spring-audio-accent, var(--interactive-accent));
+  text-decoration-thickness: 2px;
 }
