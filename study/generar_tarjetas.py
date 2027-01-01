@@ -1212,6 +1212,8 @@ def run_send(options, transport):
     print(f"Enviadas: {report.sent} | duplicadas: {report.duplicates} | con error: {len(report.failed)}")
     for front, message in report.failed:
         print(f"  error en '{front}': {message}")
+    if report.sent:
+        refresh_iphone_voice(options.anki_url)
 
 
 def run_update_code(options, transport):
@@ -1239,6 +1241,17 @@ def run_update_code(options, transport):
         raise SystemExit("No encuentro collection.anki2 para hacer el backup. Pasa --coleccion.")
     report = updater.run(roots, backup)
     print(f"Candidatas: {report['found']} | actualizadas: {report['updated']} | omitidas: {report['skipped']}")
+    if report["updated"]:
+        refresh_iphone_voice(options.anki_url)
+
+
+def refresh_iphone_voice(anki_url):
+    try:
+        from generar_voz_iphone import generate
+        voice = generate(anki_url)
+        print(f"Audio para iPhone: {voice['created']} nuevos, {voice['skipped']} ya estaban")
+    except Exception as error:
+        print(f"No pude generar el audio de iPhone: {error}")
 
 
 def run_verify(options, transport):

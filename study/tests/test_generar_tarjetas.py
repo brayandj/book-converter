@@ -153,6 +153,16 @@ class NoteStyleTests(unittest.TestCase):
             self.assertIn("querySelectorAll('pre')", self.read(name))
         self.assertEqual(self.read("spring-reading-basic-back.html").count("Hear"), 2)
         self.assertEqual(self.read("spring-reading-cloze-back.html").count("Hear"), 1)
+        for name in (
+            "spring-reading-basic-front.html",
+            "spring-reading-basic-back.html",
+            "spring-reading-cloze-front.html",
+            "spring-reading-cloze-back.html",
+        ):
+            template = self.read(name)
+            self.assertIn("playSavedVoice(button, text", template)
+            self.assertIn("sr_jenny_", template)
+            self.assertIn("speakDevice(button, text)", template)
 
     def test_cloze_answer_uses_the_basic_annotation_colors(self):
         css = self.read("spring-reading-cloze.css")
