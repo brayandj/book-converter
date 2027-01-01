@@ -151,6 +151,21 @@ class SpeechTextTests(unittest.TestCase):
     def test_emoji_inside_a_sentence_is_kept(self):
         self.assertEqual(spoken(["It works 🎉 today.", "| Yes | ✅ |"]), ["It works 🎉 today.", "Yes, ✅"])
 
+    def test_inline_code_keeps_its_tags_operators_and_underscores(self):
+        lines = [
+            "The `<beans> `tag is the root.",
+            "Call `a==b||c==d` on `_id`, `__init__` and `spring_quickly`.",
+            "==🟢Use `List<String>` here==",
+        ]
+        self.assertEqual(spoken(lines), [
+            "The <beans> tag is the root.",
+            "Call a==b||c==d on _id, __init__ and spring_quickly.",
+            "Use List<String> here",
+        ])
+
+    def test_address_in_inline_code_is_still_announced_as_a_link(self):
+        self.assertEqual(spoken(["Open `http://localhost:8080/home` now."]), ["Open link now."])
+
     def test_chunks_respect_maximum_length_and_keep_all_text(self):
         builder = SpeechTextBuilder()
         paragraphs = [SpokenParagraph("word " * 200, line) for line in range(10)]

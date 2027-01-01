@@ -14,7 +14,9 @@ IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
 WIKILINK = re.compile(r"\[\[([^\]|]*)\|?([^\]]*)\]\]")
 MARKDOWN_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
 HTML_TAG = re.compile(r"<[^>]+>")
-URL = re.compile(r"https?://\S+")
+URL = re.compile(r"https?://[^\s\x00]+")
+CODE_SPAN = re.compile(r"`([^`]+)`")
+CODE_SLOT = re.compile(r"\x00(\d+)\x00")
 EMPHASIS = re.compile(r"\*\*|__|`|(?<!\w)\*|\*(?!\w)|(?<!\w)_|_(?!\w)")
 HIGHLIGHT = re.compile(r"==(?=\S)(.+?)(?<=\S)==")
 EMOJI = r"\U0001F000-\U0001FAFF\u203C\u2049\u2139\u231A\u231B\u23E9-\u23FA\u2600-\u27BF\u2B00-\u2BFF\u20E3\uFE0F\u200D"
@@ -126,6 +128,14 @@ class SpeechTextBuilder:
         text = heading.group(1) if heading else self._table_row_as_text(line)
         if not text.strip():
             return ""
+        # Inline code is shown literally, so its `<tags>`, `==` and `_` are not markup.
+        code_spans = []
+
+        def set_aside(match):
+            code_spans.append(match.group(1))
+            return f"\x00{len(code_spans) - 1}\x00"
+
+        text = CODE_SPAN.sub(set_aside, text)
         text = IMAGE.sub("", text)
         text = WIKILINK.sub(lambda match: match.group(2) or match.group(1), text)
         text = MARKDOWN_LINK.sub(r"\1", text)
@@ -134,7 +144,9 @@ class SpeechTextBuilder:
         text = HIGHLIGHT_EMOJI.sub(r"\1", text)
         text = HIGHLIGHT.sub(r"\1", text)          # quita == ... == dejando el texto interior
         text = LEADING_EMOJI.sub("", text)         # quita cualquier emoji inicial (🟠🟢🟡…)
-        text = SPACES.sub(" ", EMPHASIS.sub("", text)).strip()
+        text = EMPHASIS.sub("", text)
+        text = CODE_SLOT.sub(lambda match: URL.sub(self._link_announcement, code_spans[int(match.group(1))]), text)
+        text = SPACES.sub(" ", text).strip()
         if heading and text and text[-1] not in ".!?:":
             text += "."
         return text
