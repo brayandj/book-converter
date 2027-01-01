@@ -728,6 +728,98 @@ class StateTests(unittest.TestCase):
             self.assertFalse(path.with_suffix(".tmp").exists())
 
 
+def failing_replace(*errors):
+    pending = list(errors)
+    replace = Path.replace
+
+    def fake(source, target):
+        error = pending.pop(0) if pending else None
+        if error:
+            raise error
+        return replace(source, target)
+
+    return mock.patch.object(Path, "replace", autospec=True, side_effect=fake)
+
+
+def denied():
+    return PermissionError(13, "Acceso denegado")
+
+
+class StateSaveTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.path = Path(self.directory.name) / "estado.json"
+        self.temporary = self.path.with_suffix(".tmp")
+        self.sleeps = []
+        state = gt.StateStore(self.path)
+        state.register_card("c")
+        state.save()
+
+    def changed_state(self):
+        state = gt.StateStore(self.path, sleep=self.sleeps.append)
+        state.mark_card("c", "sent", nid=9)
+        return state
+
+    def load(self):
+        with contextlib.redirect_stderr(io.StringIO()):
+            return gt.StateStore(self.path)
+
+    def test_a_denied_replace_is_retried(self):
+        state = self.changed_state()
+        with failing_replace(denied()) as replace:
+            state.save()
+        self.assertEqual((replace.call_count, self.sleeps), (2, [gt.SAVE_RETRY_DELAYS[0]]))
+        self.assertEqual(self.load().card_status("c"), "sent")
+        self.assertFalse(self.temporary.exists())
+
+    def test_a_persistent_denial_explains_itself_and_the_next_run_recovers(self):
+        before = self.path.read_bytes()
+        state = self.changed_state()
+        attempts = len(gt.SAVE_RETRY_DELAYS) + 1
+        with failing_replace(*[denied() for _ in range(attempts)]), self.assertRaises(gt.StateError) as caught:
+            state.save()
+        self.assertIn("no lo borres", str(caught.exception))
+        self.assertEqual(self.sleeps, list(gt.SAVE_RETRY_DELAYS))
+        self.assertEqual(self.path.read_bytes(), before)
+        again = self.load()
+        self.assertEqual((again.recovered, again.card_status("c")), (True, "sent"))
+
+    def test_other_os_errors_are_not_retried(self):
+        state = self.changed_state()
+        with failing_replace(OSError(28, "No space left on device")), self.assertRaises(OSError):
+            state.save()
+        self.assertEqual(self.sleeps, [])
+
+    def test_a_stale_or_truncated_temporary_file_is_ignored(self):
+        newer = self.path.stat().st_mtime + 10
+        older = self.path.stat().st_mtime - 10
+        complete = json.dumps({"version": 1, "highlights": {}, "cards": {}})
+        for content, moment in ((complete, older), ('{"version": 1, "cards": {', newer)):
+            with self.subTest(content=content):
+                self.temporary.write_text(content, encoding="utf8")
+                os.utime(self.temporary, (moment, moment))
+                state = self.load()
+                self.assertEqual((state.recovered, state.card_status("c")), (False, "pending"))
+                self.assertTrue(self.temporary.exists())
+
+    def test_send_keeps_the_note_id_when_the_state_cannot_be_replaced(self):
+        folder = self.path.parent
+        gt.CardStaging(folder).save(NOTE, [make_card("c")])
+        anki = FakeTransport({"result": None, "error": None}, {"result": 55, "error": None})
+        errors = io.StringIO()
+        with mock.patch.object(gt, "SAVE_RETRY_DELAYS", ()), failing_replace(denied()), contextlib.redirect_stderr(errors):
+            code = gt.main(["enviar", "--estudio", str(folder)], anki)
+        self.assertEqual(code, 1)
+        self.assertIn("no lo borres", errors.getvalue())
+        rerun = FakeTransport()
+        with contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(gt.main(["enviar", "--estudio", str(folder)], rerun), 0)
+        self.assertEqual(rerun.calls, [])
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf8"))["cards"]["c"]["nid"], 55)
+        self.assertFalse(self.temporary.exists())
+
+
 class CliTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

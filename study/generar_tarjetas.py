@@ -37,6 +37,7 @@ MAXIMUM_SECTION_TAG = 40
 CHARACTERS_PER_TOKEN = 4
 RETRYABLE_STATUS = (429, 500, 502, 503, 504)
 RETRIES = 4
+SAVE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4)
 CLOZE = re.compile(r"\{\{c\d+::.+?\}\}")
 CHAPTER = re.compile(r"Cap (\d+)")
 LEADING_NUMBER = re.compile(r"^\d+\s+")
@@ -155,6 +156,10 @@ class CardRejected(ValueError):
     pass
 
 
+class StateError(RuntimeError):
+    pass
+
+
 class TransportError(RuntimeError):
     def __init__(self, status, message):
         super().__init__(message)
@@ -233,10 +238,34 @@ def load_highlights(path):
 
 
 class StateStore:
-    def __init__(self, path):
+    def __init__(self, path, sleep=time.sleep):
         self._path = path
+        self._temporary = path.with_suffix(".tmp")
+        self._sleep = sleep
+        unsaved = self._unsaved_data()
+        self.recovered = unsaved is not None
+        if self.recovered:
+            print(f"Aviso: recupero de {self._temporary.name} los cambios que no llegaron a {path.name}", file=sys.stderr)
+            self._data = unsaved
+            return
         empty = {"version": STATE_VERSION, "highlights": {}, "cards": {}}
         self._data = json.loads(path.read_text(encoding="utf8")) if path.exists() else empty
+
+    def _unsaved_data(self):
+        """A failed replace leaves the only copy of the newest state in the temporary file."""
+        try:
+            written = self._temporary.stat().st_mtime_ns
+            if self._path.exists() and written < self._path.stat().st_mtime_ns:
+                return None
+            data = json.loads(self._temporary.read_text(encoding="utf8"))
+        except (FileNotFoundError, ValueError):
+            return None
+        complete = (
+            isinstance(data, dict)
+            and data.get("version") == STATE_VERSION
+            and all(isinstance(data.get(key), dict) for key in ("highlights", "cards"))
+        )
+        return data if complete else None
 
     def highlight_status(self, highlight_id):
         entry = self._data["highlights"].get(highlight_id)
@@ -266,9 +295,30 @@ class StateStore:
 
     def save(self):
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self._path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self._data, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf8")
-        temporary.replace(self._path)
+        content = json.dumps(self._data, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        written = False
+        # Windows denies the replace while another process has either file open; that usually clears quickly.
+        for delay in (*SAVE_RETRY_DELAYS, None):
+            try:
+                self._temporary.write_text(content, encoding="utf8")
+                written = True
+                self._temporary.replace(self._path)
+                return
+            except PermissionError as error:
+                if delay is None:
+                    raise StateError(self._save_failure(error, written)) from error
+                self._sleep(delay)
+
+    def _save_failure(self, error, written):
+        kept = (
+            f"Los cambios están en {self._temporary}: no lo borres; repite el comando y se recuperan solos."
+            if written
+            else "Los últimos cambios no quedaron en disco."
+        )
+        return (
+            f"No pude guardar {self._path} ({error}). Cierra Obsidian, OneDrive o el editor que lo tenga abierto "
+            f"y comprueba que no sea de solo lectura. {kept}"
+        )
 
 
 class CardStaging:
@@ -1204,6 +1254,8 @@ def run_generate(options, transport):
 
 def run_send(options, transport):
     state = StateStore(options.estudio / STATE_FILE)
+    if state.recovered:
+        state.save()
     staging = CardStaging(options.estudio)
     cards = [card for note in staging.notes() if note.startswith(options.capitulo) for card in staging.load(note)]
     vault = options.estudio.resolve().parent.name
@@ -1275,7 +1327,7 @@ def main(argv=None, transport=None):
         else:
             highlights = load_highlights(options.estudio / HIGHLIGHTS_FILE)
             print(StudySummary().render(highlights, StateStore(options.estudio / STATE_FILE), CardStaging(options.estudio)))
-    except (LlmError, AnkiError) as error:
+    except (LlmError, AnkiError, StateError) as error:
         print(f"Error: {error}", file=sys.stderr)
         return 1
     return 0
