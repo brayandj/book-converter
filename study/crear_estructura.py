@@ -3,7 +3,9 @@ import re
 from pathlib import Path
 
 TEMPLATES_FOLDER = Path(__file__).with_name("plantillas")
-STUDY_FOLDERS = ("Conceptos", "MOC", "Resúmenes", "_plantillas")
+STUDY_FOLDERS = ("Conceptos", "MOC", "_plantillas")
+# In order of preference; the last one is created when the vault has neither.
+SUMMARY_FOLDERS = ("Resumenes", "Resúmenes")
 CHAPTER_NOTE = re.compile(r"^\d+ Cap (\d+)")
 SUMMARY_TEMPLATE = "Resumen.md"
 
@@ -20,6 +22,9 @@ class StudyScaffold:
         created = []
         for name in STUDY_FOLDERS:
             (self._study / name).mkdir(parents=True, exist_ok=True)
+        existing = [self._study / name for name in SUMMARY_FOLDERS if (self._study / name).is_dir()]
+        summaries = existing[0] if existing else self._study / SUMMARY_FOLDERS[-1]
+        summaries.mkdir(exist_ok=True)
         for template in sorted(self._templates.iterdir()):
             created += self._write(self._study / "_plantillas" / template.name, template.read_text(encoding="utf8"))
         chapters = self._chapters()
@@ -27,7 +32,10 @@ class StudyScaffold:
         summary = (self._templates / SUMMARY_TEMPLATE).read_text(encoding="utf8")
         for number, note in chapters:
             text = summary.replace("{{etiqueta}}", self._book_tag).replace("{{capitulo}}", f"Cap {number}").replace("{{nota}}", note)
-            created += self._write(self._study / "Resúmenes" / f"Resumen - Cap {number}.md", text)
+            filename = f"Resumen - Cap {number}.md"
+            # A second note with the same name would make [[Resumen - Cap NN]] ambiguous.
+            if not any((folder / filename).exists() for folder in existing):
+                created += self._write(summaries / filename, text)
         return created
 
     def _chapters(self):

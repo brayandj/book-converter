@@ -123,6 +123,32 @@ class ScaffoldTests(unittest.TestCase):
         self.assertEqual(tool.create(), [])
         self.assertEqual(target.read_text(encoding="utf8"), "mi resumen")
 
+    def scaffold_over(self, **folders):
+        study = self.vault / "Estudio"
+        for folder, chapters in folders.items():
+            (study / folder).mkdir(parents=True)
+            for chapter in chapters:
+                write(study / folder / f"Resumen - Cap {chapter}.md", "mi resumen")
+        scaffold.StudyScaffold(self.vault, "Libro", "libro").create()
+        return {
+            path.name: sorted(note.stem[-2:] for note in path.glob("*.md"))
+            for path in study.iterdir() if path.name.startswith("Res")
+        }
+
+    def test_a_new_vault_gets_the_accented_summaries_folder(self):
+        self.assertEqual(self.scaffold_over(), {"Resúmenes": ["01", "08"]})
+
+    def test_uses_an_existing_unaccented_summaries_folder(self):
+        self.assertEqual(self.scaffold_over(Resumenes=["01"]), {"Resumenes": ["01", "08"]})
+        self.assertEqual((self.vault / "Estudio" / "Resumenes" / "Resumen - Cap 01.md").read_text(encoding="utf8"), "mi resumen")
+
+    def test_keeps_using_an_existing_accented_summaries_folder(self):
+        self.assertEqual(self.scaffold_over(**{"Resúmenes": ["01"]}), {"Resúmenes": ["01", "08"]})
+
+    def test_with_both_folders_writes_to_the_unaccented_one_without_repeating_a_name(self):
+        folders = self.scaffold_over(**{"Resumenes": [], "Resúmenes": ["01"]})
+        self.assertEqual(folders, {"Resumenes": ["08"], "Resúmenes": ["01"]})
+
     def test_works_for_another_book_without_code_changes(self):
         other = self.vault / "otro"
         write(other / "03 Cap 02 - Wiring.md", "x")
