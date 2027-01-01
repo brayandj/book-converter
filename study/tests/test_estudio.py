@@ -1,4 +1,5 @@
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -59,6 +60,31 @@ class DiagnosisTests(unittest.TestCase):
     def test_main_writes_the_report_into_the_study_folder(self):
         graph.main([str(self.vault)])
         self.assertTrue((self.vault / "Estudio" / "Diagnostico.md").exists())
+
+    def run_main_twice(self, *options):
+        report = self.vault / "Estudio" / "Diagnostico.md"
+        texts = []
+        for _ in range(2):
+            graph.main([str(self.vault), *options])
+            texts.append(report.read_text(encoding="utf8"))
+        return texts
+
+    def test_a_second_run_ignores_the_report_of_the_first(self):
+        first, second = self.run_main_twice()
+        self.assertIn("(huérfanos)\n\n- [[Huérfana]]", first)
+        self.assertEqual(second, first)
+
+    def test_the_report_is_skipped_when_the_study_folder_is_relative(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.vault)
+        first, second = self.run_main_twice("--estudio", "Estudio")
+        self.assertIn("(huérfanos)\n\n- [[Huérfana]]", first)
+        self.assertEqual(second, first)
+
+    def test_a_note_named_like_the_report_elsewhere_still_counts(self):
+        write(self.vault / "Archivo" / "Diagnostico.md", "[[Huérfana]]")
+        _, second = self.run_main_twice()
+        self.assertIn("(huérfanos)\n\nNinguno.", second)
 
     def test_missing_folders_and_highlights_give_an_empty_diagnosis(self):
         with tempfile.TemporaryDirectory() as folder:

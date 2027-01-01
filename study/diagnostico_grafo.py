@@ -8,6 +8,7 @@ WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 TERM = re.compile(r"@[A-Za-z]+|\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\b")
 NON_ALPHANUMERIC = re.compile(r"[^a-z0-9]")
 GENERATED_FOLDERS = ("Subrayados", "tarjetas", "_plantillas")
+GENERATED_FILES = ("Diagnostico.md",)
 DEFAULT_MINIMUM_MENTIONS = 2
 MINIMUM_MOC_CONCEPTS = 3
 MAXIMUM_LISTED_PAGES = 5
@@ -32,9 +33,12 @@ class VaultLinks:
     def __init__(self, vault, excluded):
         self.outgoing = {}
         self.names = {}
+        # Resolved so that a relative --estudio still matches an absolute vault, and the reverse.
+        excluded = {item.resolve() for item in excluded}
         for path in sorted(vault.rglob("*.md")):
             relative = path.relative_to(vault)
-            if any(part.startswith(".") for part in relative.parts) or any(item in path.parents for item in excluded):
+            resolved = path.resolve()
+            if any(part.startswith(".") for part in relative.parts) or excluded & {resolved, *resolved.parents}:
                 continue
             self.names[key_of(path.stem)] = path.stem
             targets = {key_of(match) for match in WIKILINK.findall(path.read_text(encoding="utf8"))}
@@ -122,7 +126,7 @@ def build_parser():
 def main(argv=None):
     options = build_parser().parse_args(argv)
     study = options.estudio or options.bobeda / "Estudio"
-    excluded = [study / name for name in GENERATED_FOLDERS]
+    excluded = [study / name for name in GENERATED_FOLDERS + GENERATED_FILES]
     diagnosis = GraphAnalyzer().analyze(
         options.bobeda, study / "Conceptos", study / "MOC", study / "Subrayados.json", options.minimo, excluded
     )
