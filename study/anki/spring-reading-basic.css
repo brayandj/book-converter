@@ -144,6 +144,20 @@
   color: #f5fff8;
 }
 
+.voice-switch {
+  display: inline-flex;
+  align-items: center;
+  margin: 8px 0 0 4px;
+  border: 1px solid rgba(120, 84, 24, 0.2);
+  background: transparent;
+  color: #75664a;
+  border-radius: 999px;
+  padding: 6px 10px;
+  font: 600 11px/1 "Segoe UI", sans-serif;
+  cursor: pointer;
+}
+.voice-switch[hidden] { display: none; }
+
 /* Hear del bloque extra (más discreto) */
 .extra + .speak {
   margin-top: 6px;
@@ -266,6 +280,14 @@ body.night_mode .extra + .speak,
 .nightMode .extra + .speak,
 .night_mode .extra + .speak {
   opacity: 0.8;
+}
+
+body.nightMode .voice-switch,
+body.night_mode .voice-switch,
+.nightMode .voice-switch,
+.night_mode .voice-switch {
+  border-color: #30363d;
+  color: #a1a7b0;
 }
 
 /* Logo Spring */

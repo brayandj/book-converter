@@ -10,6 +10,7 @@
   <div class="text-block">
     <div class="sentence">{{Front}}</div>
     <button type="button" class="speak" onclick="srSpeak(this)">🔊 Hear</button>
+    <button type="button" class="voice-switch" onclick="srSwitchVoice()" hidden>Voice: iPhone</button>
   </div>
   {{#Back}}
   <div class="text-block">
@@ -26,8 +27,11 @@
   var isWindowsDesktop = isDesktopAnki && /Windows/i.test(ua);
   var useDeviceSpeech = !isWindowsDesktop;
   var HELPER = 'http://127.0.0.1:18765';
-  var APPLE_VOICE = '';
+  var VOICE_KEY = 'sr_hear_voice';
+  var DEFAULT_VOICE = 'iphone';
   var activeAudio = null;
+  // On window because Anki reruns this script on every side without reloading the page.
+  var hear = window.srHear || (window.srHear = { voice: '', run: 0, audio: null });
 
   function cancelSpeech() {
     if (window.speechSynthesis) speechSynthesis.cancel();
@@ -73,53 +77,64 @@
     if (on) button.classList.add('is-speaking');
   }
 
-  function blockedAppleVoice(voice) {
-    var label = ((voice && voice.name) || '') + ' ' + ((voice && voice.voiceURI) || '');
-    label = label.toLowerCase();
-    return label.indexOf('siri') !== -1 || label.indexOf('personal') !== -1;
+  function currentVoice() {
+    var voice = hear.voice;
+    if (!voice) {
+      try { voice = localStorage.getItem(VOICE_KEY); } catch (e) {}
+    }
+    return voice === 'jenny' || voice === 'iphone' ? voice : DEFAULT_VOICE;
   }
 
-  function speakDevice(button, text, done) {
-    if (!window.speechSynthesis) {
-      if (done) done(false);
-      return;
+  function showVoice() {
+    var label = currentVoice() === 'jenny' ? 'Voice: Jenny' : 'Voice: iPhone';
+    var switches = document.querySelectorAll('.voice-switch');
+    for (var i = 0; i < switches.length; i++) {
+      switches[i].textContent = label;
+      switches[i].hidden = false;
     }
+  }
+
+  function silenceDevice() {
     cancelSpeech();
-    var voices = [];
-    try { voices = speechSynthesis.getVoices() || []; } catch (e) { voices = []; }
-    var chosen = null;
-    for (var i = 0; i < voices.length; i++) {
-      if (voices[i] && voices[i].default && (voices[i].lang || '').toLowerCase().indexOf('en') === 0) { chosen = voices[i]; break; }
+    if (hear.audio) {
+      var audio = hear.audio;
+      hear.audio = null;
+      try { audio.pause(); } catch (e) {}
+      try { audio.src = ''; } catch (e2) {}
     }
-    if (!chosen) {
-      for (var j = 0; j < voices.length; j++) {
-        if (voices[j] && voices[j].default) { chosen = voices[j]; break; }
-      }
-    }
-    if (chosen && blockedAppleVoice(chosen)) {
-      if (done) done(false);
-      return;
-    }
-    var utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = 'en-US';
-    utterance.rate = 0.92;
-    markSpeaking(button, true);
+  }
+
+  // Stopping fires error events too; a new run number keeps them from starting the other voice.
+  function stopDevice() {
+    hear.run++;
+    silenceDevice();
+    markSpeaking(null, false);
+  }
+
+  function finishOnce(button, run, onFail) {
     var finished = false;
-    var fail = function () {
-      if (finished) return;
+    return function (ok) {
+      if (finished || run !== hear.run) return;
       finished = true;
       markSpeaking(button, false);
-      if (done) done(false);
+      if (ok) return;
+      silenceDevice();
+      if (onFail) onFail();
     };
-    utterance.onend = function () {
-      if (finished) return;
-      finished = true;
-      markSpeaking(button, false);
-      if (done) done(true);
-    };
-    utterance.onerror = fail;
-    try { speechSynthesis.speak(utterance); }
-    catch (e) { fail(); }
+  }
+
+  function speakDevice(button, text, run, onFail) {
+    var finish = finishOnce(button, run, onFail);
+    if (!window.speechSynthesis) { finish(false); return; }
+    markSpeaking(button, true);
+    try {
+      var utterance = new SpeechSynthesisUtterance(text);
+      utterance.lang = 'en-US';
+      utterance.rate = 0.92;
+      utterance.onend = function () { finish(true); };
+      utterance.onerror = function () { finish(false); };
+      speechSynthesis.speak(utterance);
+    } catch (e) { finish(false); }
   }
 
   function pickVoice(voices, scorer) {
@@ -276,31 +291,34 @@
     return hex(h0) + hex(h1) + hex(h2) + hex(h3) + hex(h4);
   }
 
-  function playSavedVoice(button, text, done) {
-    cancelSpeech();
+  function playSavedVoice(button, text, run, onFail) {
+    var finish = finishOnce(button, run, onFail);
     markSpeaking(button, true);
-    var audio = new Audio('sr_jenny_' + sha1Hex(text) + '.mp3');
-    activeAudio = audio;
-    var settled = false;
-    var fail = function () {
-      if (settled) return;
-      settled = true;
-      if (activeAudio === audio) activeAudio = null;
-      markSpeaking(button, false);
-      if (done) done(false);
-    };
-    audio.onended = function () {
-      markSpeaking(button, false);
-      if (activeAudio === audio) activeAudio = null;
-    };
-    audio.onerror = fail;
-    var play = audio.play();
-    if (play && play.then) {
-      play.then(function () { settled = true; }).catch(fail);
-    } else {
-      settled = true;
-    }
+    try {
+      var audio = new Audio('sr_jenny_' + sha1Hex(text) + '.mp3');
+      hear.audio = audio;
+      audio.onended = function () { finish(true); };
+      audio.onerror = function () { finish(false); };
+      var play = audio.play();
+      if (play && play.catch) play.catch(function () { finish(false); });
+    } catch (e) { finish(false); }
   }
+
+  function hearOnDevice(button, text) {
+    stopDevice();
+    var run = hear.run;
+    var jennyFirst = currentVoice() === 'jenny';
+    var first = jennyFirst ? playSavedVoice : speakDevice;
+    var second = jennyFirst ? speakDevice : playSavedVoice;
+    first(button, text, run, function () { second(button, text, run); });
+  }
+
+  window.srSwitchVoice = function () {
+    hear.voice = currentVoice() === 'jenny' ? 'iphone' : 'jenny';
+    try { localStorage.setItem(VOICE_KEY, hear.voice); } catch (e) {}
+    stopDevice();
+    showVoice();
+  };
 
   window.srSpeak = function (button) {
     if (!button) return;
@@ -308,9 +326,7 @@
     if (!text) return;
     if (useDeviceSpeech) {
       stripAnkiTts();
-      speakDevice(button, text, function (ok) {
-        if (!ok) playSavedVoice(button, text);
-      });
+      hearOnDevice(button, text);
       return;
     }
     cancelSpeech();
@@ -320,11 +336,14 @@
     });
   };
 
-  cancelSpeech();
   if (useDeviceSpeech) {
+    stopDevice();
+    showVoice();
     stripAnkiTts();
     setTimeout(stripAnkiTts, 0);
     setTimeout(stripAnkiTts, 250);
+  } else {
+    cancelSpeech();
   }
 })();
 </script>

@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -133,6 +135,12 @@ class PromptTests(unittest.TestCase):
 
 class NoteStyleTests(unittest.TestCase):
     folder = Path(__file__).resolve().parents[1] / "anki"
+    templates = (
+        "spring-reading-basic-front.html",
+        "spring-reading-basic-back.html",
+        "spring-reading-cloze-front.html",
+        "spring-reading-cloze-back.html",
+    )
 
     def read(self, name):
         return (self.folder / name).read_text(encoding="utf-8")
@@ -144,30 +152,37 @@ class NoteStyleTests(unittest.TestCase):
             self.assertNotIn("border:", light)
 
     def test_saved_templates_keep_hear_and_skip_java_blocks(self):
-        for name in (
-            "spring-reading-basic-front.html",
-            "spring-reading-basic-back.html",
-            "spring-reading-cloze-front.html",
-            "spring-reading-cloze-back.html",
-        ):
+        for name in self.templates:
             self.assertIn("querySelectorAll('pre')", self.read(name))
-        self.assertEqual(self.read("spring-reading-basic-back.html").count("Hear"), 2)
-        self.assertEqual(self.read("spring-reading-cloze-back.html").count("Hear"), 1)
-        for name in (
-            "spring-reading-basic-front.html",
-            "spring-reading-basic-back.html",
-            "spring-reading-cloze-front.html",
-            "spring-reading-cloze-back.html",
-        ):
+        self.assertEqual(self.read("spring-reading-basic-back.html").count("Hear</button>"), 2)
+        self.assertEqual(self.read("spring-reading-cloze-back.html").count("Hear</button>"), 1)
+        for name in self.templates:
             template = self.read(name)
-            self.assertIn("var APPLE_VOICE = '';", template)
-            self.assertIn("blockedAppleVoice(chosen)", template)
-            self.assertIn("label.indexOf('siri')", template)
-            self.assertIn("label.indexOf('personal')", template)
-            self.assertIn("speakDevice(button, text, function (ok)", template)
-            self.assertIn("if (!ok) playSavedVoice(button, text);", template)
+            self.assertNotIn("APPLE_VOICE", template)
+            self.assertNotIn("blockedAppleVoice", template)
             self.assertIn("sr_jenny_", template)
-            self.assertLess(template.index("speakDevice(button, text, function (ok)"), template.index("if (!ok) playSavedVoice(button, text);"))
+
+    def test_each_side_has_one_hidden_voice_switch_after_hear(self):
+        for name in self.templates:
+            template = self.read(name)
+            self.assertEqual(template.count('class="voice-switch"'), 1)
+            self.assertRegex(
+                template,
+                r'Hear</button>\s*<button type="button" class="voice-switch" onclick="srSwitchVoice\(\)" hidden>',
+            )
+        for name in ("spring-reading-basic.css", "spring-reading-cloze.css"):
+            self.assertIn(".voice-switch[hidden] { display: none; }", self.read(name))
+
+    @unittest.skipUnless(shutil.which("node"), "Node no está instalado")
+    def test_hear_plays_the_chosen_voice_in_the_real_template_script(self):
+        check = Path(__file__).with_name("hear_voice_check.js")
+        for name in self.templates:
+            with self.subTest(name):
+                result = subprocess.run(
+                    ["node", str(check), str(self.folder / name)],
+                    capture_output=True, text=True, encoding="utf-8", timeout=60,
+                )
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_cloze_answer_uses_the_basic_annotation_colors(self):
         css = self.read("spring-reading-cloze.css")
