@@ -17,7 +17,10 @@ HTML_TAG = re.compile(r"<[^>]+>")
 URL = re.compile(r"https?://\S+")
 EMPHASIS = re.compile(r"\*\*|__|`|(?<!\w)\*|\*(?!\w)|(?<!\w)_|_(?!\w)")
 HIGHLIGHT = re.compile(r"==(?=\S)(.+?)(?<=\S)==")
-LEADING_EMOJI = re.compile(r"^[\U0001F300-\U0001FAFF\u2600-\u27BF\uFE0F\u200D\s]+")
+EMOJI = r"\U0001F000-\U0001FAFF\u203C\u2049\u2139\u231A\u231B\u23E9-\u23FA\u2600-\u27BF\u2B00-\u2BFF\u20E3\uFE0F\u200D"
+LEADING_EMOJI = re.compile(rf"^[{EMOJI}\s]+")
+# An emoji that opens a highlight marks its colour. Any other emoji inside a sentence is content.
+HIGHLIGHT_EMOJI = re.compile(rf"(==[*_]*)[{EMOJI}]+\s*")
 ESCAPED_CHARACTER = re.compile(r"\\([\\`*_{}\[\]()#+\-.!<>|])")
 SPACES = re.compile(r"\s+")
 RULE = re.compile(r"^-{3,}$")
@@ -128,6 +131,7 @@ class SpeechTextBuilder:
         text = MARKDOWN_LINK.sub(r"\1", text)
         text = URL.sub(self._link_announcement, HTML_TAG.sub("", text))
         text = ESCAPED_CHARACTER.sub(r"\1", html.unescape(LIST_MARKER.sub("", text)))
+        text = HIGHLIGHT_EMOJI.sub(r"\1", text)
         text = HIGHLIGHT.sub(r"\1", text)          # quita == ... == dejando el texto interior
         text = LEADING_EMOJI.sub("", text)         # quita cualquier emoji inicial (🟠🟢🟡…)
         text = SPACES.sub(" ", EMPHASIS.sub("", text)).strip()

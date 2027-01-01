@@ -127,6 +127,30 @@ class SpeechTextTests(unittest.TestCase):
     def test_block_link_without_alias_is_not_spoken(self):
         self.assertEqual(spoken(["[[#^Listing-9-6]]", "[[Chapter#^Listing-9-6]]", "- [[#^Listing-9-6]]"]), [])
 
+    def test_highlight_marks_are_removed_and_their_text_is_kept(self):
+        lines = [
+            "==🟠**We annotate...**==",
+            "==🟢*Request scope* —Spring...==",
+            "- ==🟠*Request scope* —Spring...==",
+            "Texto normal ==resaltado== y más.",
+        ]
+        self.assertEqual(spoken(lines), [
+            "We annotate...", "Request scope —Spring...", "Request scope —Spring...", "Texto normal resaltado y más.",
+        ])
+
+    def test_emoji_that_opens_a_highlight_is_not_spoken(self):
+        lines = [
+            "First sentence. ==🟠You use request-scoped beans.==",
+            "| ==🟢GET== | ==**🔵Only retrieves data.**== |",
+        ]
+        self.assertEqual(spoken(lines), ["First sentence. You use request-scoped beans.", "GET, Only retrieves data."])
+
+    def test_any_leading_emoji_is_not_spoken(self):
+        self.assertEqual(spoken(["🟡 One.", "⭐ Two.", "🇲🇽 Three.", "## 🔵 Four"]), ["One.", "Two.", "Three.", "Four."])
+
+    def test_emoji_inside_a_sentence_is_kept(self):
+        self.assertEqual(spoken(["It works 🎉 today.", "| Yes | ✅ |"]), ["It works 🎉 today.", "Yes, ✅"])
+
     def test_chunks_respect_maximum_length_and_keep_all_text(self):
         builder = SpeechTextBuilder()
         paragraphs = [SpokenParagraph("word " * 200, line) for line in range(10)]
