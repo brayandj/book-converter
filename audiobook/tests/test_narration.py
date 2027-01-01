@@ -170,6 +170,13 @@ class SpeechTextTests(unittest.TestCase):
         lines = ["The area is 2 * 3 and a*b, *not* a == b or c == d."]
         self.assertEqual(spoken(lines), ["The area is 2 * 3 and a*b, not a == b or c == d."])
 
+    def test_indented_fence_is_skipped_as_code_and_source_lines_are_left_as_they_were(self):
+        lines = ["- item", "", "  ```java", "      int x = a * b; // ==keep== ^not-an-id", "  ```", "After."]
+        original = list(lines)
+        paragraphs = SpeechTextBuilder().paragraphs(lines)
+        self.assertEqual([(p.text, p.line) for p in paragraphs], [("item", 0), ("Code example.", 2), ("After.", 5)])
+        self.assertEqual(lines, original)
+
     def test_chunks_respect_maximum_length_and_keep_all_text(self):
         builder = SpeechTextBuilder()
         paragraphs = [SpokenParagraph("word " * 200, line) for line in range(10)]

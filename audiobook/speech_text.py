@@ -56,7 +56,7 @@ class SpeechTextBuilder:
         inside_code = False
         inside_table = False
         for number, line in enumerate(lines):
-            if line.startswith(FENCE):
+            if line.lstrip().startswith(FENCE):
                 if not inside_code:
                     spoken.append(SpokenParagraph(self._code_announcement, number))
                 inside_code = not inside_code
