@@ -160,7 +160,8 @@ class NoteStyleTests(unittest.TestCase):
             "spring-reading-cloze-back.html",
         ):
             template = self.read(name)
-            self.assertIn("var APPLE_VOICE = '';", template)
+            self.assertIn("var APPLE_VOICE = 'Siri';", template)
+            self.assertIn("if (!chosen || wantsSiri)", template)
             self.assertIn("speakDevice(button, text, function (ok)", template)
             self.assertIn("if (!ok) playSavedVoice(button, text);", template)
             self.assertIn("sr_jenny_", template)

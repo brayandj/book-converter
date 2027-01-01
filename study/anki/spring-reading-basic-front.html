@@ -18,7 +18,7 @@
   var isWindowsDesktop = isDesktopAnki && /Windows/i.test(ua);
   var useDeviceSpeech = !isWindowsDesktop;
   var HELPER = 'http://127.0.0.1:18765';
-  var APPLE_VOICE = '';
+  var APPLE_VOICE = 'Siri';
   var activeAudio = null;
 
   function cancelSpeech() {
@@ -76,10 +76,12 @@
     var chosen = null;
     if (APPLE_VOICE) {
       var wanted = APPLE_VOICE.toLowerCase();
+      var wantsSiri = wanted.indexOf('siri') !== -1;
       for (var i = 0; i < voices.length; i++) {
-        if ((voices[i].name || '').toLowerCase() === wanted) { chosen = voices[i]; break; }
+        var voiceName = (voices[i].name || '').toLowerCase();
+        if (voiceName === wanted || (wantsSiri && voiceName.indexOf('siri') !== -1)) { chosen = voices[i]; break; }
       }
-      if (!chosen) {
+      if (!chosen || wantsSiri) {
         if (done) done(false);
         return;
       }
