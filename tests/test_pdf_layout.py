@@ -14,6 +14,10 @@ from tests.synthetic_pdf import BODY, BOOK, DEMI, FakePage, code_line, line, spa
 
 
 class ClassifyTests(unittest.TestCase):
+    def setUp(self):
+        from pdf_style import DEFAULT_STYLE, use_style
+        use_style(DEFAULT_STYLE)
+
     def test_kinds_by_font_and_colour(self):
         cases = {
             "code": code_line("int x = 1;"),
@@ -186,7 +190,7 @@ class JoinAndWriteTests(unittest.TestCase):
 
         self.assertEqual(
             MarkdownWriter(Vocabulary()).block(element),
-            ['<span style="color:#476B85">NOTE</span> Mind the port.'],
+            ['<span style="color:#476B85;font-family:\'FranklinGothic-Demi\';font-size:0.8em">NOTE</span> Mind the port.'],
         )
 
     def test_a_listing_title_keeps_the_blue_bar(self):
@@ -221,9 +225,12 @@ class ContentsTests(unittest.TestCase):
 
         written = contents_markdown(page)
 
-        self.assertIn('<span style="color:#CCA659;font-size:2.2em">1</span>', written[0])
-        self.assertIn('<span style="color:#476B85">First steps</span>', written[0])
-        self.assertIn('<span style="color:#476B85">3</span>', written[0])
+        self.assertIn("color:#CCA659", written[0])
+        self.assertIn("font-size:3.6em", written[0])
+        self.assertIn(">1</span>", written[0])
+        self.assertIn("color:#476B85", written[0])
+        self.assertIn("First steps", written[0])
+        self.assertIn(">3</span>", written[0])
         self.assertNotIn("1.1", written[0])
         self.assertIn("1.1 What is a greeter?", written[2])
 
@@ -247,6 +254,18 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(detect_language(["The bean is created in the context."]), "en")
         self.assertEqual(detect_language(["El bean se crea en el contexto de la aplicación."]), "es")
         self.assertEqual(restore_ligatures("Th is confi guration", {"this", "configuration"}), "This configuration")
+
+    def test_a_heading_keeps_the_colour_font_and_size_of_its_line(self):
+        from pdf_style import DEFAULT_STYLE
+
+        element = Element("heading", 1, level=2)
+        element.add(text_line("Settings", "FranklinGothic-DemiItal", 12.5, HEADING_COLOR), 93.2, 1)
+
+        written = MarkdownWriter(Vocabulary(), style=DEFAULT_STYLE).block(element)
+
+        self.assertIn("color:#476B85", written[0])
+        self.assertIn("FranklinGothic-DemiItal", written[0])
+        self.assertIn("font-size:1.25em", written[0])
 
 
 if __name__ == "__main__":

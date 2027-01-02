@@ -9,6 +9,7 @@ from pdf_code import language_of, layout_code
 from pdf_inline import ParagraphText, render
 from pdf_lines import label_span_count
 from pdf_page import FLOATING, SAME_COLUMN, Element
+from pdf_style import DEFAULT_STYLE
 
 # Spring in Action prints headings and labels in this blue; captions are gray.
 ACCENT = '<span style="color:#476B85">{}</span>'
@@ -65,9 +66,10 @@ def majority_page(element):
 
 
 class MarkdownWriter:
-    def __init__(self, vocabulary, page_word="Página"):
+    def __init__(self, vocabulary, page_word="Página", style=None):
         self._text = ParagraphText(vocabulary)
         self._page_heading = f"###### {page_word} "
+        self._style = style or DEFAULT_STYLE
 
     def write(self, stream):
         lines = []
@@ -109,13 +111,30 @@ class MarkdownWriter:
         return getattr(self, f"_{element.kind}")(element)
 
     def _title(self, element):
-        return [f"# {ACCENT.format(element.extra)}"]
+        style = self._style
+        ratio = round(style.title_size / style.body_size, 2) if style.body_size else 1
+        text = (
+            f'<span style="color:#{style.heading_color:06X};font-family:\'{style.title_font}\';'
+            f'font-size:{ratio}em">{element.extra}</span>'
+        )
+        return [f"# {text}"]
 
     def _heading(self, element):
         text = render([
             ("plain" if style != "code" else style, value) for style, value in self._text.segments(element.lines)
         ])
-        return [f"{'#' * element.level} {ACCENT.format(text)}"]
+        return [f"{'#' * element.level} {self._accent(text, element)}"]
+
+    def _accent(self, text, element=None):
+        style = self._style
+        color, font, size = style.heading_color, style.heading_font, style.heading_size
+        if element is not None and element.lines:
+            first = element.lines[0].first
+            color, font, size = first.color, first.font, first.size
+        ratio = round(size / style.body_size, 2) if style.body_size else 1
+        return (
+            f'<span style="color:#{color:06X};font-family:\'{font}\';font-size:{ratio}em">{text}</span>'
+        )
 
     def _note(self, element):
         first = element.lines[0]
@@ -123,7 +142,7 @@ class MarkdownWriter:
         label = " ".join("".join(span.text for span in first.spans[:count]).split())
         body = [replace(first, spans=first.spans[count:])] if first.spans[count:] else []
         rest = self._text.markdown(body + element.lines[1:])
-        return [f"{ACCENT.format(label)} {rest}"]
+        return [f"{self._accent(label, element)} {rest}"]
 
     def _para(self, element):
         if element.extra == "note":
@@ -147,7 +166,7 @@ class MarkdownWriter:
         return ["**This chapter covers**"]
 
     def _sidebar_title(self, element):
-        return [f"**{ACCENT.format(self._text.plain(element.lines))}**"]
+        return [f"**{self._accent(self._text.plain(element.lines), element)}**"]
 
     def _listing(self, element):
         return [LISTING.format(self._text.markdown(element.lines))]
@@ -167,11 +186,22 @@ class MarkdownWriter:
     def _figure(self, element):
         label = element.extra.caption.label
         caption = self._text.markdown(element.lines)
-        return [f"![Figure {label}]({figure_image_path(label)})", "", CAPTION.format(caption)]
+        return [f"![Figure {label}]({figure_image_path(label)})", "", self._caption(caption, element)]
 
     def _table(self, element):
         caption, rows = element.extra
-        block = [CAPTION.format(f"**{self._text.markdown(list(caption.lines))}**"), ""] if caption else []
+        block = [self._caption(f"**{self._text.markdown(list(caption.lines))}**", caption), ""] if caption else []
+
+    def _caption(self, text, element):
+        style = self._style
+        color, font, size = style.caption_color, style.caption_font, style.caption_size
+        if element is not None and getattr(element, "lines", None):
+            first = element.lines[0].first
+            color, font, size = first.color, first.font, first.size
+        ratio = round(size / style.body_size, 2) if style.body_size else 1
+        return (
+            f'<span class="book-caption" style="color:#{color:06X};font-family:\'{font}\';font-size:{ratio}em">{text}</span>'
+        )
         for position, row in enumerate(rows):
             cells = [self._text.markdown(cell).replace("|", "\\|") if cell else "" for cell in row]
             block.append("| " + " | ".join(cells) + " |")

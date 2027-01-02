@@ -51,6 +51,7 @@ def convert_from_pdf(source_pdf, output_directory, title=None, author=None):
         notes = book.notes()
         output_directory.mkdir(parents=True, exist_ok=True)
         book.render_images(output_directory)
+        (output_directory / "book-style.css").write_text(book.style.css(), encoding="utf8")
         language = book.language
         write_notes(notes, build_home(document.metadata, source_pdf, title, author, language), output_directory, language)
     print(f"notas: {len(notes) + 1} | figuras: {len(book.figures)}")

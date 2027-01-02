@@ -103,6 +103,11 @@ def is_run_in_label(line):
 
 
 def classify(line):
+    from pdf_style import current_style, is_monospace
+
+    style = current_style()
+    if not style.manning:
+        return _classify_generic(line, style, is_monospace)
     first = line.first
     text = line.text.strip()
     if first.color == WHITE:
@@ -143,6 +148,32 @@ def _classify_franklin(line):
             return "covers_item"
         return "heading4"
     return "sidebar" if first.size >= 9.0 else "table_cell"
+
+
+def _classify_generic(line, style, is_monospace):
+    first = line.first
+    text = line.text.strip()
+    if first.color == WHITE:
+        return "table_header" if first.size < style.body_size - 1 else "listing_title"
+    if is_figure_text(line):
+        return "figure_text"
+    if is_monospace(first.font) and first.size <= style.body_size:
+        return "code"
+    if text.startswith(("Figure ", "Table ")) and first.size <= style.body_size:
+        return "caption"
+    if first.size >= 20 and "Italic" in first.font:
+        return "display_title"
+    if first.color == style.heading_color and first.size >= style.body_size:
+        if text.split()[0] in NOTE_LABELS:
+            return "note"
+        if first.size >= style.body_size + 2:
+            return "heading2"
+        if first.size >= style.body_size + 0.5:
+            return "heading3"
+        return "heading4"
+    if first.color == style.caption_color:
+        return "caption"
+    return "body"
 
 
 def merge_baselines(lines):

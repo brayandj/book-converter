@@ -17,6 +17,7 @@ from pdf_lines import page_lines
 from pdf_markdown import MarkdownWriter, join_pages
 from pdf_page import Element, PageReader, page_margin
 from pdf_pages import PageStartBuilder
+from pdf_style import learn_style, use_style
 
 CHAPTER_ENTRY = re.compile(r"^(\d+)\s+(.+)$")
 PART_ENTRY = re.compile(r"^Part (\d+)\W+(.+)$")
@@ -111,13 +112,19 @@ class PdfBook:
         self._labels = labels_for(self._language)
         self._words = {word.lower() for text in texts for word in re.findall(r"[A-Za-z]+", text)}
         self._text = ParagraphText(vocabulary)
-        self._writer = MarkdownWriter(vocabulary, self._labels["page"])
+        self._style = learn_style(document)
+        use_style(self._style)
+        self._writer = MarkdownWriter(vocabulary, self._labels["page"], self._style)
         self.figures = []
         self._back_cover_pages = []
 
     @property
     def language(self):
         return self._language
+
+    @property
+    def style(self):
+        return self._style
 
     def notes(self):
         outline = read_outline(self._document)
@@ -248,13 +255,19 @@ class PdfBook:
         return written
 
     def _front_section(self, section):
-        lines = [f"## {section.title[:1].upper()}{section.title[1:]}", ""]
         if section.title.lower() in PRINTED_CONTENTS:
+            body = []
             for index in range(section.start, section.end):
-                lines += contents_markdown(self._document[index])
-            return lines
-        pages = [(None, self._read(index, keep_display_titles=True)) for index in range(section.start, section.end)]
-        return lines + self._writer.write(join_pages(pages))
+                body += contents_markdown(self._document[index], self._style.body_size)
+        else:
+            pages = [(None, self._read(index, keep_display_titles=True)) for index in range(section.start, section.end)]
+            body = self._writer.write(join_pages(pages))
+        # The page already prints this title. A second heading would repeat it.
+        first = next((line for line in body if line.strip()), "")
+        plain = re.sub(r"<[^>]+>", "", first).lstrip("#").strip().lower()
+        if plain == section.title.lower():
+            return body
+        return [f"## {section.title[:1].upper()}{section.title[1:]}", ""] + body
 
     def _section_links(self, sections, start, end, note_of_page):
         links = []

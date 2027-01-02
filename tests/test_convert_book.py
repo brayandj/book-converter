@@ -95,6 +95,7 @@ class PdfRouteTests(unittest.TestCase):
         self.assertIn("- [[02 Chapter 01 - First steps|1. First steps]]", front)
         self.assertIn("[[02 Chapter 01 - First steps#Page 3|1.1 Settings]]", front)
         self.assertIn("This preface was written for a test.", front)
+        self.assertEqual(front.lower().count("this preface was written for a test."), 1)
 
     def test_index_page_numbers_link_to_their_markers(self):
         index = self.notes["04 Index"]

@@ -11,7 +11,7 @@ BLUE = 0x476B85
 PART = 0x999A99
 
 
-def contents_markdown(page):
+def contents_markdown(page, body_size=10.0):
     """One Markdown line per printed baseline. Pieces that share a baseline stay on that line."""
     lines = [
         line for line in page_lines(page)
@@ -26,24 +26,22 @@ def contents_markdown(page):
             rows.append([[line], line.y0])
     written = []
     for row, _top in rows:
-        written.append(" ".join(_styled(line) for line in sorted(row, key=lambda item: item.x0)))
+        written.append(" ".join(_styled(line, body_size) for line in sorted(row, key=lambda item: item.x0)))
         written.append("")
     return written
 
 
-def _styled(line):
+def _styled(line, body_size):
     text = escape(" ".join(line.text.split()), quote=False)
     first = line.first
-    if first.size >= CHAPTER_NUMBER_SIZE and first.color == GOLD:
-        return f'<span style="color:#CCA659;font-size:2.2em">{text}</span>'
-    if first.size >= DISPLAY_SIZE:
-        return f'<span style="color:#476B85;font-size:1.6em">{text}</span>'
-    if first.color == PART:
-        return f'<span style="color:#999A99">{text}</span>'
-    if first.color == GOLD:
-        return f'<span style="color:#CCA659">{text}</span>'
-    if first.color == BLUE:
-        return f'<span style="color:#476B85">{text}</span>'
+    ratio = round(first.size / body_size, 2) if body_size else 1
+    styled = first.color not in (0x000000, 0x262626) or first.size >= body_size + 1
+    if styled:
+        span = (
+            f'<span style="color:#{first.color:06X};font-family:\'{first.font}\';'
+            f'font-size:{ratio}em">{text}</span>'
+        )
+        return f"<em>{span}</em>" if "Italic" in first.font else span
     if "Italic" in first.font:
         return f"<em>{text}</em>"
     return text
