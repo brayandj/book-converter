@@ -185,7 +185,7 @@ class JoinAndWriteTests(unittest.TestCase):
 
         self.assertEqual(
             MarkdownWriter(Vocabulary()).block(element),
-            ['<span style="color:#456882">NOTE</span> Mind the port.'],
+            ['<span style="color:#476B85">NOTE</span> Mind the port.'],
         )
 
 

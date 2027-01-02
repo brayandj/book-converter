@@ -10,7 +10,9 @@ from pdf_inline import ParagraphText, render
 from pdf_lines import label_span_count
 from pdf_page import FLOATING, SAME_COLUMN, Element
 
-ACCENT = '<span style="color:#456882">{}</span>'
+# Spring in Action prints headings and labels in this blue; captions are gray.
+ACCENT = '<span style="color:#476B85">{}</span>'
+CAPTION = '<span style="color:#656565">{}</span>'
 BLOCK_START = re.compile(r"^(#{1,6}\s|[-+>]\s|\d+[.)]\s)")
 ENDS_SENTENCE = re.compile(r"[.!?:][\"”’)\]]*$")
 FULL_LINE_WIDTH = 345.0
@@ -152,11 +154,11 @@ class MarkdownWriter:
     def _figure(self, element):
         label = element.extra.caption.label
         caption = self._text.markdown(element.lines)
-        return [f"![Figure {label}]({figure_image_path(label)})", "", caption]
+        return [f"![Figure {label}]({figure_image_path(label)})", "", CAPTION.format(caption)]
 
     def _table(self, element):
         caption, rows = element.extra
-        block = [f"**{self._text.markdown(list(caption.lines))}**", ""] if caption else []
+        block = [CAPTION.format(f"**{self._text.markdown(list(caption.lines))}**"), ""] if caption else []
         for position, row in enumerate(rows):
             cells = [self._text.markdown(cell).replace("|", "\\|") if cell else "" for cell in row]
             block.append("| " + " | ".join(cells) + " |")
