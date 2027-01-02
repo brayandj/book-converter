@@ -61,6 +61,38 @@ class ParagraphTests(unittest.TestCase):
             with self.subTest(expected):
                 self.assertEqual(self.text.markdown([text_line(first), text_line(second)]), expected)
 
+    def test_a_rare_compound_keeps_its_hyphen_and_a_split_word_does_not(self):
+        vocabulary = Vocabulary([
+            "the human readable form",
+            "least human-",
+            "readable of all",
+            "the boot class",
+            "that boot-",
+            "straps the project",
+        ])
+        text = ParagraphText(vocabulary)
+
+        self.assertEqual(text.markdown([text_line("least human-"), text_line("readable of all")]), "least human-readable of all")
+        self.assertEqual(text.markdown([text_line("that boot-"), text_line("straps the project")]), "that bootstraps the project")
+
+    def test_a_url_wrapped_onto_the_next_line_keeps_no_extra_space(self):
+        text = ParagraphText(Vocabulary())
+        first = text_line("see http:/ /localhost:9000/authorize?client_id=demo&")
+        second = text_line("redirect_uri=http://localhost/cb")
+
+        self.assertEqual(
+            text.markdown([first, second]),
+            "see http://localhost:9000/authorize?client_id=demo&redirect_uri=http://localhost/cb",
+        )
+
+    def test_a_space_before_a_dot_inside_a_url_is_removed(self):
+        text = ParagraphText(Vocabulary())
+
+        self.assertEqual(
+            text.markdown([text_line("Visit https://projectlombok .org/ today.")]),
+            "Visit https://projectlombok.org/ today.",
+        )
+
     def test_a_dotted_code_name_wrapped_before_a_dot_has_no_space(self):
         first = line(span("set "), span("spring", "Courier", 9.0, x=115))
         second = line(span(".port", "Courier", 9.0), span(" first", x=125))

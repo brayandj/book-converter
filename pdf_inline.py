@@ -7,6 +7,10 @@ WORD = re.compile(r"[A-Za-z]+(?:[-'’][A-Za-z]+)*")
 TRAILING_WORD = re.compile(r"[A-Za-z]+(?:-[A-Za-z]+)*-$")
 LEADING_WORD = re.compile(r"^[A-Za-z]+")
 SPLIT_URL_SCHEME = re.compile(r"(?<=:)/ /")
+URL_DOT_GAP = re.compile(r"(https?://[^\s]+)\s+\.([A-Za-z0-9])")
+# The PDF text layer writes a wrapped scheme as "http:/ /", and clean() joins it later.
+URL_OPEN = re.compile(r"https?:/\s*/\S+$")
+URL_QUERY_NEXT = re.compile(r"^[A-Za-z][A-Za-z0-9_]*=|^[A-Za-z][A-Za-z0-9]*\+")
 MARKDOWN_SPECIALS = re.compile(r"([\\*\[\]$]|<(?=[A-Za-z/!])|==)")
 NO_SPACE_AFTER = ("—", "/")
 PARTICLES = ("in", "on", "off", "out", "up")
@@ -18,14 +22,25 @@ SMALL_CAPITAL_SIZE = 7.6
 
 
 def clean(text):
-    return SPLIT_URL_SCHEME.sub("//", text.replace("\u00ad", "").replace("\u00a0", " "))
+    text = SPLIT_URL_SCHEME.sub("//", text.replace("\u00ad", "").replace("\u00a0", " "))
+    return URL_DOT_GAP.sub(r"\1.\2", text)
 
 
 class Vocabulary:
     def __init__(self, texts=()):
         self._words = Counter()
-        for text in texts:
+        self._standalone = Counter()
+        lines = list(texts)
+        for text in lines:
             self._words.update(word.lower() for word in WORD.findall(text))
+        for index, text in enumerate(lines):
+            tokens = re.findall(r"[A-Za-z]+", text)
+            # A fragment at a line-end hyphen is not a whole word.
+            if text.rstrip().endswith("-") and tokens:
+                tokens = tokens[:-1]
+            if index and lines[index - 1].rstrip().endswith("-") and tokens:
+                tokens = tokens[1:]
+            self._standalone.update(token.lower() for token in tokens)
 
     def joins_without_hyphen(self, head, tail, more_follows=False):
         """Whether `head-` at the end of a line and `tail` at the start of the next are one word.
@@ -39,6 +54,16 @@ class Vocabulary:
         if "-" in head or more_follows or (head.endswith("ed") and tail in PARTICLES):
             return False
         last_part = head.split("-")[-1]
+        # Rare compounds such as "human-readable" never appear unsplit, and one side may be rare.
+        # Keep the hyphen when both sides are whole words elsewhere and the glued form is not.
+        if (
+            self._standalone[last_part.lower()]
+            and self._standalone[tail.lower()]
+            and not self._standalone[(last_part + tail).lower()]
+            and len(last_part) > 3
+            and len(tail) > 3
+        ):
+            return False
         both_are_words = self._words[last_part.lower()] > 2 and self._words[tail.lower()] > 2
         return not (both_are_words and len(last_part) > 3 and len(tail) > 3)
 
@@ -114,6 +139,9 @@ class ParagraphText:
         elif text.endswith("-") or text.endswith(NO_SPACE_AFTER):
             return
         elif URL_AT_END.search(head_text) and tail_text.startswith((".", "/")):
+            return
+        elif URL_OPEN.search(head_text) and (head_text.endswith("&") or URL_QUERY_NEXT.match(tail_text)):
+            # A URL wrapped after "&" or before the next query piece keeps no space.
             return
         elif MEMBER_ACCESS.match(tail_text) and (style == incoming[0][0] == "code" or text.endswith("}")):
             # A dotted name wrapped before one of its dots.
