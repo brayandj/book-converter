@@ -1,6 +1,15 @@
 const { Plugin, PluginSettingTab, Setting, Notice, MarkdownView, TFile, Platform, setIcon } = require("obsidian");
 
-const HIGHLIGHT_NAME = "spring-audio-current";
+const HIGHLIGHT_NAMES = { sentence: "spring-audio-sentence", spoken: "spring-audio-spoken", word: "spring-audio-word" };
+const HIGHLIGHT_PRIORITIES = { sentence: 0, spoken: 1, word: 2 };
+const WORD_BASE_WEIGHT = 2;
+const SOFT_PAUSE_WEIGHT = 5;
+const HARD_PAUSE_WEIGHT = 6;
+const SOFT_PAUSE = /[,][”"')\]]*$/;
+const HARD_PAUSE = /[;:—–][”"')\]]*$/;
+const MAXIMUM_FRACTION = 0.999;
+const COMFORT_BAND_TOP = 0.12;
+const COMFORT_BAND_BOTTOM = 0.58;
 const NORMAL_CHARACTER = /^[a-z0-9]$/;
 const PLAYBACK_RATES = [0.8, 1, 1.15, 1.25, 1.5, 1.75, 2];
 const SKIP_BACK_SECONDS = 15;
@@ -8,6 +17,13 @@ const SKIP_FORWARD_SECONDS = 30;
 const SHORT_CUE_LENGTH = 30;
 const MAXIMUM_SHORT_CUE_SKIP = 400;
 const PREFIX_LENGTH = 28;
+const LINE_WINDOW = 12;
+const PARTIAL_EXTRA_LENGTH = 80;
+const SHORT_ANCHOR_LENGTHS = [12, 6];
+const WORD_SEARCH_SLACK = 24;
+const CODE_PLACEHOLDER = "Code example.";
+const BLOCK_ID = /(^|\s)\^[A-Za-z0-9_-]+(?=\s|$)/g;
+const UNSPOKEN_ELEMENTS = "pre, script, style, .spring-audio-bar, .copy-code-button, .inline-title, .metadata-container";
 const MANUAL_SCROLL_PAUSE_MS = 4000;
 const SCROLL_TARGET_RATIO = 0.35;
 const DOUBLE_TAP_MS = 320;
@@ -18,12 +34,17 @@ const UI_INTERVAL_MS = 250;
 const REMAP_DELAY_MS = 300;
 const SLIDER_STEPS = 1000;
 const TIMING_VERSION = 1;
+const MEDIA_SESSION_SKIP_SECONDS = 10;
+const HIGHLIGHT_STYLES = ["soft", "text", "underline"];
+const STYLE_CLASSES = HIGHLIGHT_STYLES.map((name) => `spring-audio-style-${name}`);
 
 const DEFAULT_SETTINGS = {
   audioFolder: "audio",
   dimText: true,
   autoScroll: true,
   seekOnTap: "double",
+  highlightStyle: "soft",
+  highlightColor: "",
   playbackRate: 1,
   bottomOffset: null,
   positions: {},
@@ -40,6 +61,18 @@ function normalizeText(text) {
   return result;
 }
 
+function cueText(cue) {
+  return cue.text.replace(BLOCK_ID, "$1");
+}
+
+// Reading view keeps only the sections near the viewport in the DOM; the renderer holds all of them.
+function previewSections(view) {
+  const renderer = view.previewMode && view.previewMode.renderer;
+  const sections = renderer && renderer.sections;
+  const usable = Array.isArray(sections) && sections.length > 0 && sections.every((section) => section.el && section.start && section.end);
+  return usable ? sections : null;
+}
+
 function formatTime(seconds) {
   const total = Math.max(0, Math.floor(seconds || 0));
   const hours = Math.floor(total / 3600);
@@ -50,35 +83,52 @@ function formatTime(seconds) {
 }
 
 class TextStream {
-  constructor(root) {
-    this.text = "";
+  constructor(source) {
     this.entries = [];
     this.entryByNode = new Map();
-    this.collect(root);
+    this.blocks = [];
+    const pieces = [];
+    let length = 0;
+    (Array.isArray(source) ? source : [{ root: source }]).forEach((block) => {
+      const start = length;
+      length = this.collect(block.root, pieces, length);
+      this.blocks.push({ ...block, start, end: length });
+    });
+    this.text = pieces.join("");
   }
 
-  collect(root) {
+  collect(root, pieces, length) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode: (node) => (TextStream.isSpoken(node) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT),
     });
-    const pieces = [];
-    let length = 0;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const entry = TextStream.entryFor(node, length);
       if (entry.length === 0) {
         continue;
       }
+      entry.root = root;
       this.entries.push(entry);
       this.entryByNode.set(node, entry);
       pieces.push(entry.normalized);
       length += entry.length;
     }
-    this.text = pieces.join("");
+    return length;
   }
 
   static isSpoken(node) {
     const parent = node.parentElement;
-    return Boolean(parent) && !parent.closest("pre, script, style, .spring-audio-bar, .copy-code-button");
+    return Boolean(parent) && !parent.closest(UNSPOKEN_ELEMENTS);
+  }
+
+  blockAt(streamIndex) {
+    return this.blocks.find((block) => streamIndex >= block.start && streamIndex < block.end) || null;
+  }
+
+  holds(span) {
+    return [span.start, span.end - 1].every((index) => {
+      const entry = this.findEntry(index);
+      return entry.root.contains(entry.node);
+    });
   }
 
   static entryFor(node, start) {
@@ -137,32 +187,112 @@ class CueMapper {
   map(stream, cues) {
     const spans = new Array(cues.length).fill(null);
     let cursor = 0;
+    let drift = 0;
     cues.forEach((cue, index) => {
-      const span = CueMapper.find(stream.text, normalizeText(cue.text), cursor);
-      if (span) {
-        spans[index] = span;
-        cursor = span.end;
+      const needle = cue.text === CODE_PLACEHOLDER ? "" : normalizeText(cueText(cue));
+      if (!needle) {
+        return;
+      }
+      const nearby = CueMapper.window(stream.blocks, cue.line + drift);
+      const match = CueMapper.find(stream, needle, cursor, nearby);
+      if (!match) {
+        return;
+      }
+      spans[index] = { start: match.start, end: match.end };
+      cursor = match.next;
+      if (match.exact && needle.length >= SHORT_CUE_LENGTH) {
+        drift = CueMapper.drift(stream.blockAt(match.start), cue.line, drift);
       }
     });
     return spans;
   }
 
-  static find(stream, needle, cursor) {
-    if (!needle) {
+  // cue.line dates from when the audio was generated, so it narrows the search but never decides it.
+  static window(blocks, line) {
+    const near = blocks.filter((block) => block.endLine >= line - LINE_WINDOW && block.line <= line + LINE_WINDOW);
+    return near.length > 0 ? { from: near[0].start, to: near[near.length - 1].end } : null;
+  }
+
+  static drift(block, cueLine, current) {
+    const expected = cueLine + current;
+    if (!block || block.line === undefined || (expected >= block.line && expected <= block.endLine)) {
+      return current;
+    }
+    return block.line - cueLine;
+  }
+
+  static find(stream, needle, cursor, nearby) {
+    const areas = nearby
+      ? [
+          { from: Math.max(cursor, nearby.from), to: nearby.to },
+          { from: nearby.from, to: nearby.to },
+        ]
+      : [];
+    for (const search of [CueMapper.findExact, CueMapper.findPartial]) {
+      for (const area of areas) {
+        const match = search(stream, needle, area.from, area.to);
+        if (match) {
+          return match;
+        }
+      }
+    }
+    const ahead = CueMapper.findExact(stream, needle, cursor, stream.text.length);
+    if (ahead && CueMapper.isNear(needle, ahead.start - cursor)) {
+      return ahead;
+    }
+    const behind = needle.length >= SHORT_CUE_LENGTH ? CueMapper.findExact(stream, needle, 0, cursor) : null;
+    return behind || CueMapper.findPartial(stream, needle, cursor, stream.text.length);
+  }
+
+  static findExact(stream, needle, from, to) {
+    const start = stream.text.indexOf(needle, from);
+    if (start < 0 || start >= to) {
       return null;
     }
-    const full = stream.indexOf(needle, cursor);
-    if (full >= 0 && CueMapper.isNear(needle, full - cursor)) {
-      return { start: full, end: full + needle.length };
-    }
+    return { start, end: start + needle.length, next: start + needle.length, exact: true };
+  }
+
+  // Covers audio whose text differs a little from the note, such as a dropped inline tag or an edited sentence.
+  static findPartial(stream, needle, from, to) {
     if (needle.length <= PREFIX_LENGTH * 1.5) {
       return null;
     }
-    const prefixStart = stream.indexOf(needle.slice(0, PREFIX_LENGTH), cursor);
-    if (prefixStart < 0) {
+    const head = needle.slice(0, PREFIX_LENGTH);
+    const tail = needle.slice(-PREFIX_LENGTH);
+    const start = stream.text.indexOf(head, from);
+    if (start >= 0 && start < to) {
+      const tailStart = stream.text.indexOf(tail, start + 1);
+      const longest = needle.length * 1.3 + PARTIAL_EXTRA_LENGTH;
+      if (tailStart >= 0 && tailStart + tail.length - start <= longest) {
+        return { start, end: tailStart + tail.length, next: tailStart + tail.length };
+      }
+      const estimate = start + needle.length;
+      const last = CueMapper.closest(stream.text, needle, -1, estimate);
+      return { start, end: last < 0 ? Math.min(stream.blockAt(start).end, estimate) : last, next: start + head.length };
+    }
+    const tailStart = stream.text.indexOf(tail, from);
+    if (tailStart < 0 || tailStart >= to) {
       return null;
     }
-    return { start: prefixStart, end: Math.min(stream.length, prefixStart + needle.length) };
+    const end = tailStart + tail.length;
+    const first = CueMapper.closest(stream.text, needle, 1, end - needle.length);
+    return { start: first < 0 ? Math.max(stream.blockAt(tailStart).start, end - needle.length) : first, end, next: end };
+  }
+
+  // Looks for the first (side 1) or last (side -1) few characters of a sentence around where they should be.
+  static closest(text, needle, side, estimate) {
+    for (const length of SHORT_ANCHOR_LENGTHS) {
+      const piece = side > 0 ? needle.slice(0, length) : needle.slice(-length);
+      const target = Math.max(0, side > 0 ? estimate : estimate - length);
+      const distance = (position) => (position < 0 ? Infinity : Math.abs(position - target));
+      const after = text.indexOf(piece, target);
+      const before = text.lastIndexOf(piece, target);
+      const position = distance(before) <= distance(after) ? before : after;
+      if (distance(position) <= PARTIAL_EXTRA_LENGTH) {
+        return side > 0 ? position : position + length;
+      }
+    }
+    return -1;
   }
 
   static isNear(needle, skipped) {
@@ -192,6 +322,94 @@ class CueTimeline {
   }
 }
 
+class WordSchedule {
+  constructor(text) {
+    this.offsets = [];
+    this.lengths = [];
+    this.tokens = [];
+    this.cumulative = [0];
+    let offset = 0;
+    text.split(/\s+/).forEach((token) => {
+      const normalized = normalizeText(token);
+      const length = normalized.length;
+      if (length === 0) {
+        return;
+      }
+      this.tokens.push(normalized);
+      this.offsets.push(offset);
+      this.lengths.push(length);
+      offset += length;
+      const weight = length + WORD_BASE_WEIGHT + WordSchedule.pauseWeight(token);
+      this.cumulative.push(this.cumulative[this.cumulative.length - 1] + weight);
+    });
+    this.total = this.cumulative[this.cumulative.length - 1];
+  }
+
+  static pauseWeight(token) {
+    if (HARD_PAUSE.test(token)) {
+      return HARD_PAUSE_WEIGHT;
+    }
+    return SOFT_PAUSE.test(token) ? SOFT_PAUSE_WEIGHT : 0;
+  }
+
+  get wordCount() {
+    return this.offsets.length;
+  }
+
+  indexAt(fraction) {
+    if (this.wordCount === 0) {
+      return -1;
+    }
+    const target = Math.min(Math.max(fraction, 0), MAXIMUM_FRACTION) * this.total;
+    let low = 0;
+    let high = this.wordCount - 1;
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (this.cumulative[middle] <= target) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return low;
+  }
+
+  startFraction(index) {
+    return this.total === 0 ? 0 : this.cumulative[index] / this.total;
+  }
+
+  // Finds each word in the rendered sentence, which can hold text the audio does not, such as a tag.
+  align(rendered) {
+    let position = 0;
+    return this.tokens.map((token) => {
+      const found = rendered.indexOf(token, position);
+      const start = found >= 0 && found - position <= WORD_SEARCH_SLACK ? found : position;
+      position = start + token.length;
+      return start;
+    });
+  }
+
+  wordAtOffset(offset, offsets = this.offsets) {
+    let low = 0;
+    let high = Math.max(0, this.wordCount - 1);
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (offsets[middle] <= offset) {
+        low = middle;
+      } else {
+        high = middle - 1;
+      }
+    }
+    return low;
+  }
+
+  span(index, sentenceSpan, offsets = this.offsets) {
+    const start = Math.min(sentenceSpan.start + offsets[index], sentenceSpan.end - 1);
+    const end = Math.min(sentenceSpan.start + offsets[index] + this.lengths[index], sentenceSpan.end);
+    return { start, end: Math.max(end, start + 1) };
+  }
+}
+
 class SpanIndex {
   constructor(spans) {
     this.items = [];
@@ -200,6 +418,7 @@ class SpanIndex {
         this.items.push({ cueIndex, start: span.start, end: span.end });
       }
     });
+    this.items.sort((a, b) => a.start - b.start);
   }
 
   cueAt(streamIndex) {
@@ -224,15 +443,25 @@ class HighlightPainter {
     this.supported = typeof CSS !== "undefined" && Boolean(CSS.highlights) && typeof Highlight !== "undefined";
   }
 
-  paint(range) {
-    if (this.supported) {
-      CSS.highlights.set(HIGHLIGHT_NAME, new Highlight(range));
+  paint(ranges) {
+    if (!this.supported) {
+      return;
     }
+    Object.keys(HIGHLIGHT_NAMES).forEach((key) => {
+      const range = ranges[key];
+      if (!range) {
+        CSS.highlights.delete(HIGHLIGHT_NAMES[key]);
+        return;
+      }
+      const highlight = new Highlight(range);
+      highlight.priority = HIGHLIGHT_PRIORITIES[key];
+      CSS.highlights.set(HIGHLIGHT_NAMES[key], highlight);
+    });
   }
 
   clear() {
     if (this.supported) {
-      CSS.highlights.delete(HIGHLIGHT_NAME);
+      Object.values(HIGHLIGHT_NAMES).forEach((name) => CSS.highlights.delete(name));
     }
   }
 }
@@ -258,8 +487,12 @@ class ScrollFollower {
     container.addEventListener("touchmove", this.pause, { passive: true });
   }
 
+  isPaused() {
+    return Date.now() < this.pausedUntil;
+  }
+
   follow(range, force) {
-    if (!force && Date.now() < this.pausedUntil) {
+    if (!force && this.isPaused()) {
       return;
     }
     const rects = range.getClientRects();
@@ -268,6 +501,10 @@ class ScrollFollower {
       return;
     }
     const box = this.container.getBoundingClientRect();
+    const ratio = (rect.top - box.top) / box.height;
+    if (!force && ratio >= COMFORT_BAND_TOP && ratio <= COMFORT_BAND_BOTTOM) {
+      return;
+    }
     const delta = rect.top - (box.top + box.height * SCROLL_TARGET_RATIO);
     if (Math.abs(delta) >= 2) {
       this.container.scrollBy({ top: delta, behavior: "smooth" });
@@ -340,6 +577,9 @@ class PlayerBar {
   constructor(host, bottomOffset, handlers) {
     this.handlers = handlers;
     this.dragging = false;
+    this.renderedPlaying = null;
+    this.renderedRate = null;
+    this.renderedLabel = null;
     this.element = document.createElement("div");
     this.element.className = "spring-audio-bar";
     this.element.style.setProperty("--spring-audio-bottom-offset", `${bottomOffset}px`);
@@ -388,10 +628,20 @@ class PlayerBar {
   }
 
   render(state) {
-    this.playButton.replaceChildren();
-    setIcon(this.playButton, state.playing ? "pause" : "play");
-    this.rateButton.textContent = `${state.rate}×`;
-    this.timeLabel.textContent = `${formatTime(state.time)} / ${formatTime(state.duration)}`;
+    if (state.playing !== this.renderedPlaying) {
+      this.playButton.replaceChildren();
+      setIcon(this.playButton, state.playing ? "pause" : "play");
+      this.renderedPlaying = state.playing;
+    }
+    if (state.rate !== this.renderedRate) {
+      this.rateButton.textContent = `${state.rate}×`;
+      this.renderedRate = state.rate;
+    }
+    const label = `${formatTime(state.time)} / ${formatTime(state.duration)}`;
+    if (label !== this.renderedLabel) {
+      this.timeLabel.textContent = label;
+      this.renderedLabel = label;
+    }
     if (!this.dragging && state.duration > 0) {
       this.slider.value = String(Math.round((state.time / state.duration) * SLIDER_STEPS));
     }
@@ -414,14 +664,20 @@ class AudioSession {
     this.audio.preload = "metadata";
     this.audio.src = audioUrl;
     this.stream = null;
+    this.sections = null;
     this.spans = null;
     this.spanIndex = null;
+    this.wordOffsets = new Map();
+    this.repaintFrame = null;
+    this.logged = new Set();
     this.preview = null;
     this.observer = null;
     this.remapTimer = null;
     this.follower = null;
     this.tapSeeker = null;
     this.currentIndex = -2;
+    this.currentWord = -2;
+    this.schedules = new Map();
     this.frame = null;
     this.lastUiUpdate = 0;
     this.lastSave = 0;
@@ -447,7 +703,7 @@ class AudioSession {
   bindAudioEvents() {
     this.audio.addEventListener("play", () => {
       this.hasStarted = true;
-      this.applyDimming();
+      this.applyAppearance();
       this.startLoop();
       this.renderBar();
     });
@@ -460,7 +716,7 @@ class AudioSession {
       this.audio.playbackRate = this.plugin.settings.playbackRate;
       this.renderBar();
     });
-    this.audio.addEventListener("seeked", () => this.syncHighlight(true));
+    this.audio.addEventListener("seeked", () => this.update(this.audio.paused ? "quiet" : "playing"));
   }
 
   bindMediaSession() {
@@ -468,10 +724,23 @@ class AudioSession {
       return;
     }
     navigator.mediaSession.metadata = new MediaMetadata({ title: this.file.basename, artist: "Spring Start Here" });
-    navigator.mediaSession.setActionHandler("play", () => this.audio.play());
-    navigator.mediaSession.setActionHandler("pause", () => this.audio.pause());
-    navigator.mediaSession.setActionHandler("seekbackward", () => this.skip(-SKIP_BACK_SECONDS));
-    navigator.mediaSession.setActionHandler("seekforward", () => this.skip(SKIP_FORWARD_SECONDS));
+    this.setMediaHandler("play", () => this.audio.play());
+    this.setMediaHandler("pause", () => this.audio.pause());
+    this.setMediaHandler("seekbackward", (details) => this.skip(-((details && details.seekOffset) || MEDIA_SESSION_SKIP_SECONDS)));
+    this.setMediaHandler("seekforward", (details) => this.skip((details && details.seekOffset) || MEDIA_SESSION_SKIP_SECONDS));
+    this.setMediaHandler("seekto", (details) => {
+      if (details && details.seekTime !== undefined) {
+        this.audio.currentTime = details.seekTime;
+      }
+    });
+  }
+
+  setMediaHandler(action, handler) {
+    try {
+      navigator.mediaSession.setActionHandler(action, handler);
+    } catch (error) {
+      console.warn("Spring Audio Follow: acción no disponible", action);
+    }
   }
 
   restorePosition() {
@@ -523,7 +792,7 @@ class AudioSession {
     }
     const step = () => {
       this.frame = null;
-      this.syncHighlight(false);
+      this.update("playing");
       const now = Date.now();
       if (now - this.lastUiUpdate >= UI_INTERVAL_MS) {
         this.lastUiUpdate = now;
@@ -546,7 +815,8 @@ class AudioSession {
   }
 
   findPreview() {
-    return this.view.contentEl.querySelector(".markdown-preview-view");
+    const renderer = this.view.previewMode && this.view.previewMode.renderer;
+    return (renderer && renderer.previewEl) || this.view.contentEl.querySelector(".markdown-preview-view");
   }
 
   attachTo(preview) {
@@ -556,9 +826,12 @@ class AudioSession {
     this.spanIndex = null;
     this.follower = new ScrollFollower(findScrollContainer(preview));
     this.tapSeeker = new TapSeeker(preview, this.plugin.settings.seekOnTap, (x, y) => this.seekToPoint(x, y));
-    this.observer = new MutationObserver(() => this.scheduleRemap());
+    this.observer = new MutationObserver(() => {
+      this.scheduleRepaint();
+      this.scheduleRemap();
+    });
     this.observer.observe(preview, { childList: true, subtree: true, characterData: true });
-    this.applyDimming();
+    this.applyAppearance();
   }
 
   detach() {
@@ -571,14 +844,25 @@ class AudioSession {
     if (this.tapSeeker) {
       this.tapSeeker.dispose();
     }
-    if (this.preview) {
-      this.preview.classList.remove("spring-audio-dim");
-    }
+    this.clearAppearance();
+    cancelAnimationFrame(this.repaintFrame);
+    this.repaintFrame = null;
     this.observer = null;
     this.follower = null;
     this.tapSeeker = null;
     this.preview = null;
     this.painter.clear();
+  }
+
+  // Moving a section in or out of the page collapses the ranges inside it, so paint again right away.
+  scheduleRepaint() {
+    if (this.repaintFrame !== null) {
+      return;
+    }
+    this.repaintFrame = requestAnimationFrame(() => {
+      this.repaintFrame = null;
+      this.render("quiet");
+    });
   }
 
   scheduleRemap() {
@@ -587,13 +871,36 @@ class AudioSession {
       this.stream = null;
       this.spanIndex = null;
       this.currentIndex = -2;
-      this.syncHighlight(true);
+      this.currentWord = -2;
+      this.update("quiet");
     }, REMAP_DELAY_MS);
   }
 
-  applyDimming() {
+  applyAppearance() {
+    if (!this.preview) {
+      return;
+    }
+    const settings = this.plugin.settings;
+    this.preview.classList.remove(...STYLE_CLASSES);
+    this.preview.classList.add(`spring-audio-style-${settings.highlightStyle}`);
+    this.preview.classList.toggle("spring-audio-dim", settings.dimText && this.hasStarted);
+    if (settings.highlightColor) {
+      this.preview.style.setProperty("--spring-audio-accent", settings.highlightColor);
+    } else {
+      this.preview.style.removeProperty("--spring-audio-accent");
+    }
+  }
+
+  clearAppearance() {
     if (this.preview) {
-      this.preview.classList.toggle("spring-audio-dim", this.plugin.settings.dimText && this.hasStarted);
+      this.preview.classList.remove("spring-audio-dim", ...STYLE_CLASSES);
+      this.preview.style.removeProperty("--spring-audio-accent");
+    }
+  }
+
+  setSeekMode(mode) {
+    if (this.tapSeeker) {
+      this.tapSeeker.mode = mode;
     }
   }
 
@@ -606,46 +913,150 @@ class AudioSession {
     if (preview !== this.preview) {
       this.attachTo(preview);
     }
+    if (this.stream && this.sectionsChanged()) {
+      this.stream = null;
+    }
     if (!this.stream) {
-      this.stream = new TextStream(preview);
+      const sections = previewSections(this.view);
+      this.sections =
+        sections &&
+        sections.map((section) => ({ section, root: section.el, rendered: section.rendered, line: section.start.line, endLine: section.end.line }));
+      this.stream = new TextStream(this.sections || preview);
       this.spans = new CueMapper().map(this.stream, this.cues);
       this.spanIndex = new SpanIndex(this.spans);
+      this.wordOffsets.clear();
     }
     return this.stream.entries.length > 0;
   }
 
-  syncHighlight(force) {
-    const index = this.timeline.indexAt(this.audio.currentTime);
-    if (force || index !== this.currentIndex) {
-      this.showCue(index, force);
+  sectionsChanged() {
+    const sections = previewSections(this.view);
+    if (!sections || !this.sections) {
+      return Boolean(sections) !== Boolean(this.sections);
+    }
+    return (
+      sections.length !== this.sections.length ||
+      sections.some((section, index) => section.el !== this.sections[index].root || section.rendered !== this.sections[index].rendered)
+    );
+  }
+
+  isReadingView() {
+    return !this.view.getMode || this.view.getMode() === "preview";
+  }
+
+  wordOffsetsFor(cueIndex) {
+    let offsets = this.wordOffsets.get(cueIndex);
+    if (!offsets) {
+      const span = this.spans[cueIndex];
+      offsets = this.scheduleFor(cueIndex).align(this.stream.text.slice(span.start, span.end));
+      this.wordOffsets.set(cueIndex, offsets);
+    }
+    return offsets;
+  }
+
+  logOnce(reason, key = `${reason}:${this.currentIndex}`) {
+    const cue = this.cues[this.currentIndex];
+    if (cue.text === CODE_PLACEHOLDER || this.logged.has(key)) {
+      return;
+    }
+    this.logged.add(key);
+    console.debug(`Spring Audio Follow: ${reason}`, { frase: this.currentIndex, linea: cue.line, texto: cue.text.slice(0, 80) });
+  }
+
+  reveal(span, force) {
+    if (!this.sections || !this.isReadingView() || (!force && this.follower.isPaused())) {
+      return;
+    }
+    const block = this.stream.blockAt(span.start);
+    if (block.section.shown !== false && !this.stream.locateStart(span.start).node.isConnected) {
+      this.view.previewMode.applyScroll(block.line);
     }
   }
 
-  showCue(index, force) {
-    this.currentIndex = index;
-    if (index < 0 || !this.ensureMapping()) {
+  update(mode) {
+    const time = this.audio.currentTime;
+    const cueIndex = this.timeline.indexAt(time);
+    const wordIndex = this.wordIndexAt(cueIndex, time);
+    const changed = cueIndex !== this.currentIndex || wordIndex !== this.currentWord;
+    if (!changed && mode !== "force") {
+      return;
+    }
+    this.currentIndex = cueIndex;
+    this.currentWord = wordIndex;
+    this.render(mode);
+  }
+
+  scheduleFor(cueIndex) {
+    let schedule = this.schedules.get(cueIndex);
+    if (!schedule) {
+      schedule = new WordSchedule(cueText(this.cues[cueIndex]));
+      this.schedules.set(cueIndex, schedule);
+    }
+    return schedule;
+  }
+
+  wordIndexAt(cueIndex, time) {
+    if (cueIndex < 0) {
+      return -1;
+    }
+    const cue = this.cues[cueIndex];
+    const duration = Math.max(cue.end - cue.start, 0.001);
+    return this.scheduleFor(cueIndex).indexAt((time - cue.start) / duration);
+  }
+
+  render(mode) {
+    if (this.currentIndex >= 0 && !this.isReadingView()) {
+      this.logOnce("el resaltado solo funciona en la vista de lectura", "reading-view");
+    }
+    if (this.currentIndex < 0 || !this.ensureMapping()) {
       this.painter.clear();
       return;
     }
-    const span = this.spans[index];
+    let span = this.spans[this.currentIndex];
+    if (span && !this.stream.holds(span)) {
+      this.stream = null;
+      span = this.ensureMapping() ? this.spans[this.currentIndex] : null;
+    }
     if (!span) {
       this.painter.clear();
+      if (mode !== "quiet" && this.isReadingView() && !(this.sections || []).some((block) => !block.rendered)) {
+        this.logOnce("frase no encontrada en la nota");
+      }
       return;
     }
-    const range = this.createRange(span);
-    if (!range) {
-      this.scheduleRemap();
+    const follows = mode === "force" || (mode === "playing" && this.plugin.settings.autoScroll);
+    if (follows) {
+      this.reveal(span, mode === "force");
+    }
+    const sentence = this.createRange(span.start, span.end);
+    if (!sentence) {
+      this.painter.clear();
+      if (mode !== "quiet") {
+        this.logOnce("la frase no está en pantalla (rango no disponible)");
+      }
+      if (!this.sections) {
+        this.scheduleRemap();
+      }
       return;
     }
-    this.painter.paint(range);
-    if (this.plugin.settings.autoScroll) {
-      this.follower.follow(range, force === true);
+    const ranges = { sentence };
+    if (this.currentWord >= 0) {
+      const word = this.scheduleFor(this.currentIndex).span(this.currentWord, span, this.wordOffsetsFor(this.currentIndex));
+      ranges.spoken = this.createRange(span.start, word.end);
+      ranges.word = this.createRange(word.start, word.end);
+    }
+    this.painter.paint(ranges);
+    if (follows) {
+      this.follower.follow(ranges.word || sentence, mode === "force");
     }
   }
 
-  createRange(span) {
-    const start = this.stream.locateStart(span.start);
-    const end = this.stream.locateEnd(span.end);
+  createRange(startIndex, endIndex) {
+    if (endIndex <= startIndex) {
+      return null;
+    }
+    const start = this.stream.locateStart(startIndex);
+    const end = this.stream.locateEnd(endIndex);
     if (!start.node.isConnected || !end.node.isConnected) {
       return null;
     }
@@ -665,22 +1076,28 @@ class AudioSession {
     if (cueIndex < 0) {
       return;
     }
-    this.audio.currentTime = this.cues[cueIndex].start + 0.01;
+    const cue = this.cues[cueIndex];
+    const schedule = this.scheduleFor(cueIndex);
+    const wordIndex = schedule.wordAtOffset(Math.max(0, streamIndex - this.spans[cueIndex].start), this.wordOffsetsFor(cueIndex));
+    this.audio.currentTime = cue.start + schedule.startFraction(wordIndex) * (cue.end - cue.start) + 0.01;
     if (this.audio.paused) {
       this.audio.play().catch(() => new Notice("No se pudo reproducir el audio."));
     }
+    this.update("playing");
   }
 
   recenter() {
     this.currentIndex = -2;
-    this.syncHighlight(true);
+    this.currentWord = -2;
+    this.update("force");
   }
 
   onLayoutChange() {
     this.stream = null;
     this.spanIndex = null;
     this.currentIndex = -2;
-    this.syncHighlight(true);
+    this.currentWord = -2;
+    this.update("quiet");
   }
 
   destroy() {
@@ -718,13 +1135,47 @@ class SpringAudioSettingTab extends PluginSettingTab {
         })
       );
     new Setting(containerEl)
+      .setName("Estilo del resaltado")
+      .setDesc("Cómo se marca la frase que suena.")
+      .addDropdown((dropdown) =>
+        dropdown
+          .addOptions({ soft: "Fondo suave", text: "Solo texto", underline: "Subrayado" })
+          .setValue(this.plugin.settings.highlightStyle)
+          .onChange(async (value) => {
+            this.plugin.settings.highlightStyle = value;
+            await this.plugin.saveSettings();
+            this.plugin.applyAppearance();
+          })
+      );
+    new Setting(containerEl)
+      .setName("Color del resaltado")
+      .setDesc("Por defecto usa el color de acento de tu tema.")
+      .addColorPicker((picker) =>
+        picker.setValue(this.plugin.settings.highlightColor || "#6c8cd5").onChange(async (value) => {
+          this.plugin.settings.highlightColor = value;
+          await this.plugin.saveSettings();
+          this.plugin.applyAppearance();
+        })
+      )
+      .addExtraButton((button) =>
+        button
+          .setIcon("rotate-ccw")
+          .setTooltip("Usar el color del tema")
+          .onClick(async () => {
+            this.plugin.settings.highlightColor = "";
+            await this.plugin.saveSettings();
+            this.plugin.applyAppearance();
+            this.display();
+          })
+      );
+    new Setting(containerEl)
       .setName("Atenuar el resto del texto")
       .setDesc("Solo la frase que suena se ve con el color normal.")
       .addToggle((toggle) =>
         toggle.setValue(this.plugin.settings.dimText).onChange(async (value) => {
           this.plugin.settings.dimText = value;
           await this.plugin.saveSettings();
-          this.plugin.refreshSession();
+          this.plugin.applyAppearance();
         })
       );
     new Setting(containerEl)
@@ -745,7 +1196,7 @@ class SpringAudioSettingTab extends PluginSettingTab {
           .onChange(async (value) => {
             this.plugin.settings.seekOnTap = value;
             await this.plugin.saveSettings();
-            this.plugin.refreshSession();
+            this.plugin.applySeekMode();
           })
       );
     new Setting(containerEl)
@@ -835,11 +1286,15 @@ class SpringAudioFollowPlugin extends Plugin {
     await this.openSession(view, false);
   }
 
-  refreshSession() {
-    const view = this.session ? this.session.view : null;
-    this.closeSession();
-    if (view) {
-      this.openSession(view, false);
+  applyAppearance() {
+    if (this.session) {
+      this.session.applyAppearance();
+    }
+  }
+
+  applySeekMode() {
+    if (this.session) {
+      this.session.setSeekMode(this.settings.seekOnTap);
     }
   }
 
@@ -900,4 +1355,4 @@ class SpringAudioFollowPlugin extends Plugin {
 }
 
 module.exports = SpringAudioFollowPlugin;
-module.exports.internals = { normalizeText, TextStream, CueMapper, CueTimeline, SpanIndex, formatTime, AudioSession, TapSeeker };
+module.exports.internals = { normalizeText, TextStream, CueMapper, CueTimeline, SpanIndex, WordSchedule, formatTime, AudioSession, TapSeeker };

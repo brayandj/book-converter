@@ -62,8 +62,8 @@ const check = (label, condition) => { checks.push([label, condition]); console.l
 
 const target = timing.cues.findIndex((cue, index) => index > 100 && cue.text.length > 60 && !/Code example/.test(cue.text));
 session.audio.currentTime = timing.cues[target].start + 0.2;
-session.syncHighlight(true);
-const highlighted = CSS.highlights.get("spring-audio-current");
+session.update("playing");
+const highlighted = CSS.highlights.get("spring-audio-sentence");
 check("hay una frase resaltada", Boolean(highlighted));
 check("el texto resaltado es la frase que suena", normalizeText(highlighted.range.toString()) === normalizeText(timing.cues[target].text));
 check("el desplazamiento automático se ejecutó", scrolls.length > 0 && scrolls[0].top === 500 - 800 * 0.35 && scrolls[0].behavior === "smooth");
@@ -75,7 +75,7 @@ check("el reproductor está en pantalla", Boolean(document.querySelector(".sprin
 const other = timing.cues.findIndex((cue, index) => index > target + 20 && cue.text.length > 60 && !/Code example/.test(cue.text));
 const stream = session.stream;
 const span = session.spans[other];
-const entryStart = stream.locateStart(span.start + 5);
+const entryStart = stream.locateStart(span.start);
 document.caretRangeFromPoint = () => { const r = document.createRange(); r.setStart(entryStart.node, entryStart.offset); return r; };
 const down = { clientX: 50, clientY: 50, target: document.body };
 const first = session.tapSeeker;
@@ -85,17 +85,17 @@ first.handleDown(down); first.handleUp(down);
 check("el doble toque salta a la frase tocada", Math.abs(session.audio.currentTime - (timing.cues[other].start + 0.01)) < 0.001);
 
 session.audio.currentTime = timing.cues[other].start + 0.1;
-session.syncHighlight(true);
-const afterSeek = CSS.highlights.get("spring-audio-current");
+session.update("playing");
+const afterSeek = CSS.highlights.get("spring-audio-sentence");
 check("tras saltar se resalta la nueva frase", normalizeText(afterSeek.range.toString()) === normalizeText(timing.cues[other].text));
 
 const codeIndex = timing.cues.findIndex((cue) => cue.text === "Code example.");
 session.audio.currentTime = timing.cues[codeIndex].start + 0.1;
-session.syncHighlight(true);
-check("en un aviso de código no queda nada resaltado", !CSS.highlights.has("spring-audio-current"));
+session.update("playing");
+check("en un aviso de código no queda nada resaltado", !CSS.highlights.has("spring-audio-sentence"));
 
 session.destroy();
-check("al cerrar se limpia todo", !document.querySelector(".spring-audio-bar") && !CSS.highlights.has("spring-audio-current") && !document.querySelector(".spring-audio-dim"));
+check("al cerrar se limpia todo", !document.querySelector(".spring-audio-bar") && !CSS.highlights.has("spring-audio-sentence") && !document.querySelector(".spring-audio-dim"));
 check("se guardó la posición", saved.length > 0 && saved[saved.length - 1][0] === name);
 const failed = checks.filter(([, ok]) => !ok).length;
 console.log(failed === 0 ? "\nTODO BIEN" : `\n${failed} fallas`);
