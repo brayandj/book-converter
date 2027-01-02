@@ -36,7 +36,7 @@ Output:
 
 - `00 Home.md` or `00 Inicio.md`: index with links to every note
 - the cover and contents note, one note per chapter, plus appendix and index notes when the book has them, each with previous and next links
-- `imagenes/figuras/`: one image per figure, plus the cover pages
+- `images/figures/`: one image per figure, plus the cover pages
 
 Page numbers are `###### Page N` or `###### Página N` headings, so they appear in the Obsidian outline and can be linked from that heading.
 

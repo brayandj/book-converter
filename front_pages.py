@@ -3,8 +3,8 @@ import re
 from text_normalization import normalize
 
 HTML_TAG = re.compile(r"<[^>]+>")
-COVER_IMAGE = "imagenes/figuras/portada.png"
-TITLE_PAGE_IMAGE = "imagenes/figuras/portada-interior.png"
+COVER_IMAGE = "images/figures/cover.png"
+TITLE_PAGE_IMAGE = "images/figures/cover-page.png"
 COVER_PAGE_INDEX = 0
 TITLE_PAGE_INDEX = 2
 FIRST_FIGURE_MARKER = "![Figure 1]("
@@ -17,12 +17,12 @@ class FrontMatterReplacer:
         replaced = []
         cover_end = self._first_index(lines, lambda line: FIRST_FIGURE_MARKER in line)
         if cover_end is not None:
-            lines[0:cover_end] = ["", f"![Portada]({COVER_IMAGE})", ""]
+            lines[0:cover_end] = ["", f"![Cover]({COVER_IMAGE})", ""]
             replaced.append(COVER_PAGE_INDEX)
         title_start = self._first_index(lines, lambda line: self._plain(line) == TITLE_LINE)
         title_end = self._first_index(lines, lambda line: self._plain(line).startswith(FOLLOWING_LINE_START))
         if title_start is not None and title_end is not None and title_start < title_end:
-            lines[title_start:title_end] = ["", f"![Portada interior]({TITLE_PAGE_IMAGE})", ""]
+            lines[title_start:title_end] = ["", f"![Cover page]({TITLE_PAGE_IMAGE})", ""]
             replaced.append(TITLE_PAGE_INDEX)
         return lines, replaced
 

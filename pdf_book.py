@@ -198,11 +198,11 @@ class PdfBook:
         return notes
 
     def render_images(self, output_directory):
-        (output_directory / "imagenes" / "figuras").mkdir(parents=True, exist_ok=True)
+        (output_directory / "images" / "figures").mkdir(parents=True, exist_ok=True)
         renderer = FigureRenderer(self._document)
         renderer.render_page(0, output_directory / COVER_IMAGE)
         for page_index in self._back_cover_pages:
-            renderer.render_page(page_index, output_directory / f"imagenes/figuras/back-cover-{page_index + 1}.png")
+            renderer.render_page(page_index, output_directory / f"images/figures/back-cover-{page_index + 1}.png")
         for figure in self.figures:
             caption_lines = [pymupdf.Rect(line.x0, line.y0, line.x1, line.y1) for line in figure.caption.lines]
             blanks = tuple(rect for rect in caption_lines if rect.intersects(figure.region))
@@ -292,7 +292,7 @@ class PdfBook:
             return []
         lines = [f"## {self._labels['back_cover']}", ""]
         for index in pages:
-            lines += [f"![Back cover](imagenes/figuras/back-cover-{index + 1}.png)", ""]
+            lines += [f"![Back cover](images/figures/back-cover-{index + 1}.png)", ""]
             lines += self._back_cover_text(index)
         return lines
 

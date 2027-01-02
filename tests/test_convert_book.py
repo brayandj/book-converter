@@ -61,7 +61,7 @@ class PdfRouteTests(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             convert_book.main([str(folder / "book.pdf"), str(folder / "vault")])
         cls.notes = {path.stem: path.read_text(encoding="utf8") for path in (folder / "vault").glob("*.md")}
-        cls.cover_exists = (folder / "vault" / "imagenes" / "figuras" / "portada.png").is_file()
+        cls.cover_exists = (folder / "vault" / "images" / "figures" / "cover.png").is_file()
 
     @classmethod
     def tearDownClass(cls):

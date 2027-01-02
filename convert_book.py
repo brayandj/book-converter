@@ -83,7 +83,7 @@ def run_pandoc(prepared_docx, output_directory):
         [
             "pandoc", str(prepared_docx),
             "-f", "docx", "-t", "gfm", "--wrap=none",
-            "--extract-media=imagenes",
+            "--extract-media=images",
             "--lua-filter", str(SCRIPT_DIRECTORY / "code_blocks.lua"),
             "-o", "libro.md",
         ],
@@ -118,7 +118,7 @@ def render_front_pages(document, page_indexes, output_directory):
 
 
 def render_figures(document, figures, output_directory):
-    (output_directory / "imagenes" / "figuras").mkdir(parents=True, exist_ok=True)
+    (output_directory / "images" / "figures").mkdir(parents=True, exist_ok=True)
     renderer = FigureRenderer(document)
     for figure in figures:
         renderer.render(figure, output_directory / figure_image_path(figure.file_label))
