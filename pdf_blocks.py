@@ -1,6 +1,6 @@
 import pymupdf
 
-BODY_FONT_PREFIXES = ("TimesNewRoman", "Palatino", "BookAntiqua", "CourierNew", "FranklinGothic")
+BODY_FONT_PREFIXES = ("TimesNewRoman", "Palatino", "BookAntiqua", "CourierNew", "FranklinGothic", "NewBaskerville")
 BODY_MINIMUM_FONT_SIZE = 9.5
 BODY_MINIMUM_WIDTH = 150
 

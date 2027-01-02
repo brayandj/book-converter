@@ -80,8 +80,11 @@ def is_figure_text(line):
 
 
 def is_code(line):
+    from pdf_style import current_style
+
+    caption = current_style().caption_color
     return all(
-        span.font in ("Courier", "Courier-Oblique") and span.size <= MAXIMUM_CODE_SIZE and span.color != NOTE_COLOR
+        span.font in ("Courier", "Courier-Oblique") and span.size <= MAXIMUM_CODE_SIZE and span.color != caption
         or span.font == "ZapfDingbats"
         for span in line.visible_spans
     ) and any(span.font.startswith("Courier") for span in line.visible_spans)
@@ -98,8 +101,10 @@ def label_span_count(line):
 
 
 def is_run_in_label(line):
+    from pdf_style import current_style
+
     rest = [span for span in line.spans[label_span_count(line):] if span.text.strip()]
-    return line.first.color == HEADING_COLOR and bool(rest) and rest[0].font.startswith("NewBaskerville")
+    return line.first.color == current_style().heading_color and bool(rest) and rest[0].font.startswith("NewBaskerville")
 
 
 def classify(line):
@@ -120,9 +125,9 @@ def classify(line):
         return "figure_text"
     if is_code(line):
         return "code"
-    if first.font == "Courier-Bold" and first.color == NOTE_COLOR:
+    if first.font == "Courier-Bold" and first.color == style.caption_color:
         return "caption"
-    if first.font == "FranklinGothic-DemiItal" and first.color == HEADING_COLOR:
+    if first.font == "FranklinGothic-DemiItal" and first.color == style.heading_color:
         if text == "This chapter covers":
             return "covers_title"
         return "heading2" if first.size >= 11.5 else "heading3"
@@ -131,17 +136,17 @@ def classify(line):
     ):
         return "note"
     if first.font.startswith("FranklinGothic"):
-        return _classify_franklin(line)
+        return _classify_franklin(line, style)
     if first.font == "NewBaskerville-Italic" and first.size >= 20:
         return "display_title"
     return "body"
 
 
-def _classify_franklin(line):
+def _classify_franklin(line, style):
     first = line.first
-    if first.color == NOTE_COLOR:
+    if first.color == style.caption_color:
         return "caption"
-    if first.color == HEADING_COLOR:
+    if first.color == style.heading_color:
         if first.size == 10.5:
             return "sidebar_title"
         if first.size == 10.0:

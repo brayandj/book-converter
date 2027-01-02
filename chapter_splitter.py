@@ -28,7 +28,7 @@ class ChapterSplitter:
         titles = self._title_parser.parse(lines)
         page_lines = self._page_heading_lines(lines)
         starts = self._chapter_start_lines(lines, page_lines, opener_pages)
-        appendix_start = self._first_heading_line(lines, "appendix a")
+        appendix_start = self._first_heading_line(lines, "appendix")
         index_start = self._first_heading_line(lines, "index")
         boundaries = starts + [appendix_start, index_start, len(lines)]
         labels = self._labels
@@ -76,13 +76,13 @@ class ChapterSplitter:
 
     def _part_heading_between(self, lines, after, before):
         for index in range(after + 1, before):
-            if lines[index].startswith("# ") and self._plain(lines[index]).lower().startswith("part "):
+            if lines[index].startswith("#") and self._plain(lines[index]).lower().startswith("part "):
                 return index
         return None
 
     def _first_heading_line(self, lines, text):
         for index, line in enumerate(lines):
-            if line.startswith("# ") and self._plain(line).lower().startswith(text):
+            if line.startswith("#") and self._plain(line).lower().startswith(text):
                 return index
         raise ValueError(f"no se encontro el encabezado '{text}'")
 

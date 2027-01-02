@@ -104,6 +104,30 @@ class PdfRouteTests(unittest.TestCase):
             "- greeter [[02 Chapter 01 - First steps#Page 2|2]], [[02 Chapter 01 - First steps#Page 3|3]]", index
         )
 
+    def test_chapter_bookmarks_written_as_chapter_number_are_accepted(self):
+        import pymupdf
+        from pdf_book import read_outline
+
+        with tempfile.TemporaryDirectory() as name:
+            path = Path(name) / "book.pdf"
+            write_book(path)
+            document = pymupdf.open(path)
+            document.set_toc([
+                [1, "preface", 2],
+                [1, "Part 1: Basics", 3],
+                [2, "Chapter 1: First steps", 3],
+                [3, "1.1 Settings", 4],
+                [1, "appendix A: Installing", 5],
+                [1, "index", 6],
+            ])
+            outline = read_outline(document)
+            document.close()
+
+        self.assertEqual(outline.chapters[0].title, "First steps")
+        self.assertEqual(outline.chapters[0].part[1], "Basics")
+        self.assertIsNotNone(outline.appendix)
+        self.assertIsNotNone(outline.index)
+
     def test_a_pdf_without_outline_is_reported(self):
         with tempfile.TemporaryDirectory() as name:
             write_book(Path(name) / "book.pdf", with_outline=False)

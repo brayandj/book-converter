@@ -53,13 +53,16 @@ class Element:
 
 
 def page_margin(page_index, lines):
-    default = EVEN_PAGE_MARGIN if page_index % 2 == 0 else ODD_PAGE_MARGIN
-    is_opener = any(classify(line) in ("display_title", "covers_title") for line in lines)
-    if is_opener:
-        body = [line.x0 for line in lines if line.first.font == "NewBaskerville-Roman" and line.first.size == 10.0]
-        if body:
-            return min(body)
-    return default
+    from pdf_style import current_style
+
+    style = current_style()
+    body = [
+        line.x0 for line in lines
+        if line.first.font == style.body_font and abs(line.first.size - style.body_size) < 0.2
+    ]
+    if body:
+        return min(body)
+    return EVEN_PAGE_MARGIN if page_index % 2 == 0 else ODD_PAGE_MARGIN
 
 
 def _center(line):

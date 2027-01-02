@@ -19,8 +19,10 @@ from pdf_page import Element, PageReader, page_margin
 from pdf_pages import PageStartBuilder
 from pdf_style import learn_style, use_style
 
-CHAPTER_ENTRY = re.compile(r"^(\d+)\s+(.+)$")
-PART_ENTRY = re.compile(r"^Part (\d+)\W+(.+)$")
+CHAPTER_ENTRY = re.compile(r"^(?:Chapter\s+)?(\d+)(?:\s*[:.\-–—]\s*|\s+)(.+)$", re.I)
+PART_ENTRY = re.compile(r"^Part\s+(\d+)(?:\W+(.*))?$", re.I)
+APPENDIX_LABELS = ("appendix", "apéndice", "apendice")
+INDEX_LABELS = ("index", "índice", "indice")
 READING_FRONT = ("foreword", "preface", "acknowledgments", "about this book", "about the author", "about the cover")
 PRINTED_CONTENTS = ("brief contents", "contents")
 INDEX_ENTRY_SIZE = 9.0
@@ -47,24 +49,26 @@ class Outline:
 def read_outline(document):
     toc = [(level, " ".join(title.split()), page - 1) for level, title, page in document.get_toc()]
     parts = [
-        (int(match.group(1)), match.group(2), page)
+        (int(match.group(1)), (match.group(2) or "").strip(), page)
         for level, title, page in toc if level == 1 for match in [PART_ENTRY.match(title)] if match
     ]
     numbered = [
-        (int(match.group(1)), match.group(2), page)
+        (int(match.group(1)), match.group(2).strip(), page)
         for level, title, page in toc if level <= 2 for match in [CHAPTER_ENTRY.match(title)] if match
+        and not re.match(r"^\d+\.\d+", title)
     ]
-    appendix_start = _first_page(toc, "appendix")
-    index_start = _first_page(toc, "index")
-    if not numbered or appendix_start is None or index_start is None:
-        raise ValueError("el indice (marcadores) del PDF no trae capitulos, apendice e 'index'")
+    appendix_start = _first_labeled_page(toc, APPENDIX_LABELS)
+    index_start = _first_labeled_page(toc, INDEX_LABELS)
+    if not numbered:
+        raise ValueError("el indice (marcadores) del PDF no trae capitulos")
 
     starts, previous = [], 0
     for number, title, page in numbered:
         part = next((part for part in parts if previous < part[2] <= page), None)
         starts.append((number, title, part[2] if part else page, part, page))
         previous = page
-    ends = [start[2] for start in starts[1:]] + [appendix_start]
+    back_start = appendix_start if appendix_start is not None else index_start
+    ends = [start[2] for start in starts[1:]] + [back_start if back_start is not None else len(document)]
     chapters = [
         Section(title, start, end, number, (part[0], part[1], page) if part else None)
         for (number, title, start, part, page), end in zip(starts, ends)
@@ -76,25 +80,50 @@ def read_outline(document):
         (title, page) for level, title, page in toc
         if level == 1 and 0 < page < chapters[0].start and not PART_ENTRY.match(title)
     ]
+    # Title, copyright and praise are often printed before the first bookmark.
+    if chapters[0].start > 1 and (not front_entries or front_entries[0][1] > 1):
+        front_entries.insert(0, ("", 1))
     front_ends = [page for _, page in front_entries[1:]] + [chapters[0].start]
+    sections_until = index_start if index_start is not None else len(document)
+    appendix = None
+    if appendix_start is not None:
+        appendix_end = index_start if index_start is not None else len(document)
+        appendix = Section("Apéndices", appendix_start, appendix_end)
+    index = Section("Índice alfabético", index_start, _index_end(document, index_start)) if index_start is not None else None
     return Outline(
         [Section(title, page, end) for (title, page), end in zip(front_entries, front_ends)],
         chapters,
-        Section("Apéndices", appendix_start, index_start),
-        Section("Índice alfabético", index_start, _index_end(document, index_start)),
-        [(level, title, page) for level, title, page in toc if level == 3 and page < index_start],
+        appendix,
+        index,
+        [(level, title, page) for level, title, page in toc if level == 3 and page < sections_until],
     )
 
 
-def _first_page(toc, prefix):
-    return next((page for level, title, page in toc if level == 1 and title.lower().startswith(prefix)), None)
+def _first_labeled_page(toc, labels):
+    return next(
+        (page for level, title, page in toc if level == 1 and _starts_with_label(title, labels)),
+        None,
+    )
+
+
+def _starts_with_label(title, labels):
+    low = title.lower()
+    return any(low == label or (low.startswith(label) and not low[len(label)].isalpha()) for label in labels)
 
 
 def _index_end(document, start):
     end = start
-    while end < len(document) and any(line.first.size == INDEX_ENTRY_SIZE for line in page_lines(document[end])):
+    while end < len(document) and _index_page(document[end]):
         end += 1
     return end
+
+
+def _index_page(page):
+    lines = [line for line in page_lines(page) if line.text.strip()]
+    if not lines:
+        return False
+    entries = sum(1 for line in lines if line.first.size == INDEX_ENTRY_SIZE)
+    return entries >= 2 and entries >= len(lines) * 0.5
 
 
 def chapter_note_name(chapter, labels):
@@ -129,10 +158,18 @@ class PdfBook:
     def notes(self):
         outline = read_outline(self._document)
         chapter_names = [chapter_note_name(chapter, self._labels) for chapter in outline.chapters]
-        appendix_name = f"{len(chapter_names) + 2:02d} {self._labels['appendix_title']}"
-        index_name = f"{len(chapter_names) + 3:02d} {self._labels['index_title']}"
+        order = len(chapter_names) + 2
+        appendix_name = index_name = None
+        if outline.appendix is not None:
+            appendix_name = f"{order:02d} {self._labels['appendix_title']}"
+            order += 1
+        if outline.index is not None:
+            index_name = f"{order:02d} {self._labels['index_title']}"
         note_of_page = {}
-        for name, section in zip(chapter_names + [appendix_name], outline.chapters + [outline.appendix]):
+        mapped = list(zip(chapter_names, outline.chapters))
+        if outline.appendix is not None:
+            mapped.append((appendix_name, outline.appendix))
+        for name, section in mapped:
             for page in range(section.start, section.end):
                 if self._numbers[page] is not None:
                     note_of_page[self._numbers[page]] = name
@@ -141,9 +178,11 @@ class PdfBook:
         for name, chapter in zip(chapter_names, outline.chapters):
             title = self._labels["chapter_title"].format(number=chapter.number, title=chapter.title)
             notes.append(Note(name, title, self._chapter_lines(chapter)))
-        appendix_title = self._appendix_title(outline.appendix)
-        notes.append(Note(appendix_name, self._labels["appendix_title"], self._section_lines(outline.appendix, appendix_title)))
-        notes.append(Note(index_name, self._labels["index_title"], self._index_lines(outline.index, note_of_page)))
+        if outline.appendix is not None:
+            appendix_title = self._appendix_title(outline.appendix)
+            notes.append(Note(appendix_name, self._labels["appendix_title"], self._section_lines(outline.appendix, appendix_title)))
+        if outline.index is not None:
+            notes.append(Note(index_name, self._labels["index_title"], self._index_lines(outline.index, note_of_page)))
         return notes
 
     def render_images(self, output_directory):
@@ -176,7 +215,10 @@ class PdfBook:
         for index in range(chapter.start, chapter.end):
             elements = self._read(index)
             if chapter.part and index == chapter.start:
-                elements.insert(0, self._title(f"Part {chapter.part[0]}. {chapter.part[1]}", index))
+                part_title = f"Part {chapter.part[0]}"
+                if chapter.part[1]:
+                    part_title += f". {chapter.part[1]}"
+                elements.insert(0, self._title(part_title, index))
             if index == chapter_page:
                 elements.insert(0, self._title(f"Chapter {chapter.number}. {chapter.title}", index))
             pages.append((self._numbers[index], elements))
@@ -204,20 +246,29 @@ class PdfBook:
         for name, chapter in zip(chapter_names, outline.chapters):
             if chapter.part and chapter.part[0] != part_number:
                 part_number = chapter.part[0]
-                lines += ["", f"**Part {part_number}. {chapter.part[1]}**", ""]
+                part_label = f"Part {part_number}"
+                if chapter.part[1]:
+                    part_label += f". {chapter.part[1]}"
+                lines += ["", f"**{part_label}**", ""]
             lines.append(f"- [[{name}|{chapter.number}. {chapter.title}]]")
             first = chapter.part[2] if chapter.part else chapter.start
             lines += self._section_links(outline.sections, first, chapter.end, note_of_page)
-        lines += ["", f"- [[{appendix_name}|Appendix]]"]
-        lines += self._section_links(outline.sections, outline.appendix.start, outline.appendix.end, note_of_page)
-        lines += [f"- [[{index_name}|Index]]", ""]
+        if appendix_name is not None:
+            lines += ["", f"- [[{appendix_name}|{self._labels['appendix_title']}]]"]
+            lines += self._section_links(outline.sections, outline.appendix.start, outline.appendix.end, note_of_page)
+        if index_name is not None:
+            lines += [f"- [[{index_name}|{self._labels['index_title']}]]", ""]
+        else:
+            lines.append("")
         for section in reading:
             lines += self._front_section(section)
         lines += self._back_cover_lines(outline)
         return Note(self._labels["front_file"], self._labels["front_title"], lines)
 
     def _back_cover_lines(self, outline):
-        start = outline.index.end
+        start = outline.index.end if outline.index is not None else (
+            outline.appendix.end if outline.appendix is not None else outline.chapters[-1].end
+        )
         pages = [
             index for index in range(start, len(self._document))
             if any(line.text.strip() for line in page_lines(self._document[index]))
@@ -265,7 +316,7 @@ class PdfBook:
         # The page already prints this title. A second heading would repeat it.
         first = next((line for line in body if line.strip()), "")
         plain = re.sub(r"<[^>]+>", "", first).lstrip("#").strip().lower()
-        if plain == section.title.lower():
+        if not section.title or plain == section.title.lower():
             return body
         return [f"## {section.title[:1].upper()}{section.title[1:]}", ""] + body
 
@@ -281,5 +332,5 @@ class PdfBook:
         pages = [(self._document[i], page_margin(i, page_lines(self._document[i]))) for i in range(index.start, index.end)]
         reader = IndexReader(self._text, note_of_page, self._labels["page"])
         number = self._numbers[index.start]
-        title = self._writer.block(Element("title", number, extra="Index"))
+        title = self._writer.block(Element("title", number, extra=self._labels["index_title"]))
         return title + [""] + reader.read(pages)

@@ -9,7 +9,7 @@ from pdf_index import IndexReader
 from pdf_inline import ParagraphText, Vocabulary
 from pdf_lines import HEADING_COLOR, NOTE_COLOR, WHITE, classify, merge_baselines
 from pdf_markdown import MarkdownWriter, continues
-from pdf_page import Element
+from pdf_page import Element, page_margin
 from tests.synthetic_pdf import BODY, BOOK, DEMI, FakePage, code_line, line, span, text_line
 
 
@@ -33,6 +33,16 @@ class ClassifyTests(unittest.TestCase):
         for kind, example in cases.items():
             with self.subTest(kind):
                 self.assertEqual(classify(example), kind)
+
+    def test_a_heading_uses_the_colour_learned_from_the_book(self):
+        from dataclasses import replace
+        from pdf_style import DEFAULT_STYLE, use_style
+
+        use_style(replace(DEFAULT_STYLE, heading_color=0x456883))
+        heading = text_line("Settings", "FranklinGothic-DemiItal", 12.5, 0x456883)
+
+        self.assertEqual(classify(heading), "heading2")
+        self.assertNotEqual(classify(text_line("Settings", "FranklinGothic-DemiItal", 12.5, HEADING_COLOR)), "heading2")
 
     def test_a_small_capitals_label_followed_by_prose_is_a_note(self):
         note = line(
@@ -254,6 +264,17 @@ class LanguageTests(unittest.TestCase):
         self.assertEqual(detect_language(["The bean is created in the context."]), "en")
         self.assertEqual(detect_language(["El bean se crea en el contexto de la aplicación."]), "es")
         self.assertEqual(restore_ligatures("Th is confi guration", {"this", "configuration"}), "This configuration")
+
+    def test_page_margin_follows_the_body_lines_of_that_page(self):
+        from pdf_style import DEFAULT_STYLE, use_style
+
+        use_style(DEFAULT_STYLE)
+        lines = [
+            text_line("Continued prose.", x=93.1, y=80),
+            text_line("Indented start.", x=105.1, y=96),
+        ]
+
+        self.assertEqual(page_margin(1, lines), 93.1)
 
     def test_a_heading_keeps_the_colour_font_and_size_of_its_line(self):
         from pdf_style import DEFAULT_STYLE
