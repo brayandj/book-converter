@@ -1,0 +1,20 @@
+/* Printed colours of Spring in Action that Markdown cannot express on its own. */
+
+.sia-listing {
+  background: #70a6cc;
+  color: #ffffff;
+  font-weight: 700;
+  padding: 0.25em 0.65em;
+  margin: 0.8em 0 0.35em;
+}
+
+.sia-listing,
+.sia-listing * {
+  color: #ffffff;
+}
+
+.markdown-rendered .callout[data-callout="sia-sidebar"] {
+  --callout-color: 71, 107, 133;
+  background-color: #f7f5e8;
+  border: 1px solid #e4dfc8;
+}

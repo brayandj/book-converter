@@ -91,6 +91,7 @@ class PdfRouteTests(unittest.TestCase):
     def test_front_matter_links_chapters_and_sections(self):
         front = self.notes["01 Portada y contenido"]
 
+        self.assertIn("## Índice de capítulos", front)
         self.assertIn("- [[02 Cap 01 - First steps|1. First steps]]", front)
         self.assertIn("[[02 Cap 01 - First steps#Página 3|1.1 Settings]]", front)
         self.assertIn("This preface was written for a test.", front)

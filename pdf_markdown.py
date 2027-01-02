@@ -13,6 +13,8 @@ from pdf_page import FLOATING, SAME_COLUMN, Element
 # Spring in Action prints headings and labels in this blue; captions are gray.
 ACCENT = '<span style="color:#476B85">{}</span>'
 CAPTION = '<span style="color:#656565">{}</span>'
+# Listing titles sit on a blue bar in the printed book.
+LISTING = '<div class="sia-listing">{}</div>'
 BLOCK_START = re.compile(r"^(#{1,6}\s|[-+>]\s|\d+[.)]\s)")
 ENDS_SENTENCE = re.compile(r"[.!?:][\"”’)\]]*$")
 FULL_LINE_WIDTH = 345.0
@@ -76,18 +78,28 @@ class MarkdownWriter:
             # A page with no block of its own (blank, or all of it merged backwards) still gets its marker.
             page = majority_page(element)
             if in_sidebar and element.style != "sidebar" and element.kind not in FLOATING:
-                lines += ["---", ""]
+                lines.append("")
                 in_sidebar = False
             while page is not None and pending and pending[0] <= page:
                 lines += [f"{PAGE_HEADING_PREFIX}{pending.pop(0)}", ""]
-            if element.style == "sidebar" and not in_sidebar:
-                lines += ["---", ""]
+            if element.style == "sidebar" and not in_sidebar and element.kind != "sidebar_title":
+                lines.append("> [!sia-sidebar]")
                 in_sidebar = True
+            if element.kind == "sidebar_title":
+                title = self._text.plain(element.lines)
+                lines.append(f"> [!sia-sidebar] {title}")
+                in_sidebar = True
+                continue
             block = self.block(element)
+            if block and in_sidebar:
+                # A blank line would end the callout, so quoted lines stay together.
+                block = [f"> {line}" if line else ">" for line in block]
+                lines += block
+                continue
             if block:
                 lines += block + [""]
         if in_sidebar:
-            lines += ["---", ""]
+            lines.append("")
         for number in pending:
             lines += [f"{PAGE_HEADING_PREFIX}{number}", ""]
         return lines
@@ -137,7 +149,7 @@ class MarkdownWriter:
         return [f"**{ACCENT.format(self._text.plain(element.lines))}**"]
 
     def _listing(self, element):
-        return [f"**{self._text.markdown(element.lines)}**"]
+        return [LISTING.format(self._text.markdown(element.lines))]
 
     def _annotation(self, lines):
         segments = self._text.segments(lines)

@@ -8,6 +8,7 @@ import pymupdf
 from chapter_splitter import FORBIDDEN_FILE_CHARACTERS, Note
 from figure_replacer import figure_image_path
 from front_pages import COVER_IMAGE
+from pdf_contents import contents_markdown
 from pdf_figures import Figure, FigurePart, FigureRenderer
 from pdf_index import IndexReader
 from pdf_inline import ParagraphText, Vocabulary, clean
@@ -18,7 +19,8 @@ from pdf_pages import PageStartBuilder
 
 CHAPTER_ENTRY = re.compile(r"^(\d+)\s+(.+)$")
 PART_ENTRY = re.compile(r"^Part (\d+)\W+(.+)$")
-FRONT_MATTER = ("foreword", "preface", "acknowledgments", "about this book", "about the author", "about the cover")
+READING_FRONT = ("foreword", "preface", "acknowledgments", "about this book", "about the author", "about the cover")
+PRINTED_CONTENTS = ("brief contents", "contents")
 INDEX_ENTRY_SIZE = 9.0
 
 
@@ -66,9 +68,11 @@ def read_outline(document):
         for (number, title, start, part, page), end in zip(starts, ends)
     ]
 
+    # Page 0 is the cover image. Parts are chapter openers, not front matter.
+    # Praise, title pages, copyright, brief contents and the printed contents sit in these entries.
     front_entries = [
         (title, page) for level, title, page in toc
-        if level == 1 and title.lower().startswith(FRONT_MATTER) and page < chapters[0].start
+        if level == 1 and 0 < page < chapters[0].start and not PART_ENTRY.match(title)
     ]
     front_ends = [page for _, page in front_entries[1:]] + [chapters[0].start]
     return Outline(
@@ -135,8 +139,10 @@ class PdfBook:
             drawable = Figure(figure.caption.label, "", (part,), "")
             renderer.render(drawable, output_directory / figure_image_path(figure.caption.label))
 
-    def _read(self, page_index):
-        elements = PageReader(self._document[page_index], self._numbers[page_index]).read()
+    def _read(self, page_index, keep_display_titles=False):
+        elements = PageReader(
+            self._document[page_index], self._numbers[page_index], keep_display_titles
+        ).read()
         self.figures += [element.extra for element in elements if element.kind == "figure"]
         return elements
 
@@ -168,7 +174,12 @@ class PdfBook:
         return self._writer.write(join_pages(pages))
 
     def _front_note(self, outline, chapter_names, appendix_name, index_name, note_of_page):
-        lines = ["", f"![Portada]({COVER_IMAGE})", "", "## Contents", ""]
+        lines = ["", f"![Portada]({COVER_IMAGE})", ""]
+        printed = [section for section in outline.front if not section.title.lower().startswith(READING_FRONT)]
+        reading = [section for section in outline.front if section.title.lower().startswith(READING_FRONT)]
+        for section in printed:
+            lines += self._front_section(section)
+        lines += ["## Índice de capítulos", ""]
         part_number = 0
         for name, chapter in zip(chapter_names, outline.chapters):
             if chapter.part and chapter.part[0] != part_number:
@@ -180,11 +191,18 @@ class PdfBook:
         lines += ["", f"- [[{appendix_name}|Appendix]]"]
         lines += self._section_links(outline.sections, outline.appendix.start, outline.appendix.end, note_of_page)
         lines += [f"- [[{index_name}|Index]]", ""]
-        for section in outline.front:
-            pages = [(None, self._read(index)) for index in range(section.start, section.end)]
-            lines += [f"## {section.title[:1].upper()}{section.title[1:]}", ""]
-            lines += self._writer.write(join_pages(pages))
+        for section in reading:
+            lines += self._front_section(section)
         return Note("01 Portada y contenido", "Portada y contenido", lines)
+
+    def _front_section(self, section):
+        lines = [f"## {section.title[:1].upper()}{section.title[1:]}", ""]
+        if section.title.lower() in PRINTED_CONTENTS:
+            for index in range(section.start, section.end):
+                lines += contents_markdown(self._document[index])
+            return lines
+        pages = [(None, self._read(index, keep_display_titles=True)) for index in range(section.start, section.end)]
+        return lines + self._writer.write(join_pages(pages))
 
     def _section_links(self, sections, start, end, note_of_page):
         links = []

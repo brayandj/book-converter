@@ -4,6 +4,7 @@ import pymupdf
 
 from pdf_code import language_of, layout_code
 from pdf_graphics import FIGURE_CAPTION, find_captions, find_figures, find_tables
+from pdf_contents import contents_markdown
 from pdf_index import IndexReader
 from pdf_inline import ParagraphText, Vocabulary
 from pdf_lines import HEADING_COLOR, NOTE_COLOR, WHITE, classify, merge_baselines
@@ -187,6 +188,44 @@ class JoinAndWriteTests(unittest.TestCase):
             MarkdownWriter(Vocabulary()).block(element),
             ['<span style="color:#476B85">NOTE</span> Mind the port.'],
         )
+
+    def test_a_listing_title_keeps_the_blue_bar(self):
+        element = Element("listing", 1)
+        element.add(text_line("Listing 1.1 A greeter", DEMI, 9.0, WHITE), 93.2, 1)
+
+        self.assertEqual(
+            MarkdownWriter(Vocabulary()).block(element),
+            ['<div class="sia-listing">Listing 1.1 A greeter</div>'],
+        )
+
+    def test_a_sidebar_is_a_shaded_callout(self):
+        title = Element("sidebar_title", 1, style="sidebar")
+        title.add(text_line("Why a greeter?", DEMI, 10.5, HEADING_COLOR), 93.2, 1)
+        body = Element("para", 1, style="sidebar")
+        body.add(text_line("It says hello.", BOOK, 9.5), 93.2, 1)
+
+        written = MarkdownWriter(Vocabulary()).write([title, body])
+
+        self.assertEqual(written[0], "> [!sia-sidebar] Why a greeter?")
+        self.assertIn("> It says hello.", written)
+
+
+class ContentsTests(unittest.TestCase):
+    def test_a_chapter_number_keeps_its_gold_and_its_size(self):
+        page = FakePage(lines=[
+            text_line("1", "NewBaskerville-Italic", 36.0, 0xCCA659, x=110, y=80),
+            text_line("First steps", "NewBaskerville-BoldItalic", 13.0, HEADING_COLOR, x=140, y=62),
+            text_line("3", "NewBaskerville-BoldItalic", 13.0, HEADING_COLOR, x=290, y=62),
+            text_line("1.1 What is a greeter?", "NewBaskerville-Roman", 11.0, x=148, y=82),
+        ])
+
+        written = contents_markdown(page)
+
+        self.assertIn('<span style="color:#CCA659;font-size:2.2em">1</span>', written[0])
+        self.assertIn('<span style="color:#476B85">First steps</span>', written[0])
+        self.assertIn('<span style="color:#476B85">3</span>', written[0])
+        self.assertNotIn("1.1", written[0])
+        self.assertIn("1.1 What is a greeter?", written[2])
 
 
 class IndexTests(unittest.TestCase):

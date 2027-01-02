@@ -73,9 +73,10 @@ def _is_bullet(line):
 
 
 class PageReader:
-    def __init__(self, page, number):
+    def __init__(self, page, number, keep_display_titles=False):
         self._page = page
         self._number = number
+        self._keep_display_titles = keep_display_titles
 
     def read(self):
         page = self._page
@@ -156,8 +157,10 @@ class PageReader:
             gap = row.baseline - previous.baseline if previous is not None else 0
             previous = row
             if kind == "display_title":
-                current = None
-                continue
+                if not self._keep_display_titles:
+                    current = None
+                    continue
+                kind = "heading2"
             element = self._continue(current, row, kind, style, gap, margin)
             if element is None:
                 element = self._open(current, row, kind, style, margin)
