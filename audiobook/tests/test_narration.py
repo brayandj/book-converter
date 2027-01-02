@@ -177,6 +177,20 @@ class SpeechTextTests(unittest.TestCase):
         self.assertEqual([(p.text, p.line) for p in paragraphs], [("item", 0), ("Code example.", 2), ("After.", 5)])
         self.assertEqual(lines, original)
 
+    def test_frontmatter_properties_are_not_spoken_and_lines_are_still_counted(self):
+        lines = ["---", "read: 2026-12-24", "tags:", "  - spring", "---", "Body.", "", "---", "After the rule."]
+        paragraphs = SpeechTextBuilder().paragraphs(lines)
+        self.assertEqual([(p.text, p.line) for p in paragraphs], [("Body.", 5), ("After the rule.", 8)])
+
+    def test_frontmatter_after_a_byte_order_mark_is_not_spoken(self):
+        self.assertEqual(spoken(["\ufeff---", "read: 2026-12-24", "---", "Body."]), ["Body."])
+
+    def test_rule_that_does_not_open_the_note_does_not_start_frontmatter(self):
+        self.assertEqual(spoken(["Before.", "---", "key: value", "---"]), ["Before.", "key: value"])
+
+    def test_unclosed_rule_on_the_first_line_hides_nothing(self):
+        self.assertEqual(spoken(["---", "Body."]), ["Body."])
+
     def test_chunks_respect_maximum_length_and_keep_all_text(self):
         builder = SpeechTextBuilder()
         paragraphs = [SpokenParagraph("word " * 200, line) for line in range(10)]

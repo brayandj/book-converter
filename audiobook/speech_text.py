@@ -6,6 +6,7 @@ BLOCK_ID = re.compile(r"^\^[A-Za-z0-9_-]+\s*$")
 TRAILING_BLOCK_ID = re.compile(r"(?<=\s)\^[A-Za-z0-9_-]+\s*$")
 BLOCK_WIKILINK = re.compile(r"\[\[[^\]|#]*#\^[^\]|]+(?:\|([^\]]*))?\]\]")
 FENCE = "```"
+FRONTMATTER_DELIMITER = "---"
 PAGE_HEADING = re.compile(r"^###### Página \d+$")
 NAVIGATION_LINE = re.compile(r"^\[\[.*\]\]( · \[\[.*\]\])*$")
 HEADING = re.compile(r"^#{1,6}\s+(.*)$")
@@ -55,7 +56,8 @@ class SpeechTextBuilder:
         spoken = []
         inside_code = False
         inside_table = False
-        for number, line in enumerate(lines):
+        body_start = self._frontmatter_length(lines)
+        for number, line in enumerate(lines[body_start:], body_start):
             if line.lstrip().startswith(FENCE):
                 if not inside_code:
                     spoken.append(SpokenParagraph(self._code_announcement, number))
@@ -87,6 +89,15 @@ class SpeechTextBuilder:
         if current:
             chunks.append(Chunk(tuple(current)))
         return chunks
+
+    def _frontmatter_length(self, lines):
+        # Obsidian treats `---` as properties only on the first line of a note; elsewhere it is a rule.
+        if not lines or lines[0].lstrip("\ufeff").rstrip() != FRONTMATTER_DELIMITER:
+            return 0
+        for number, line in enumerate(lines[1:], 1):
+            if line.rstrip() == FRONTMATTER_DELIMITER:
+                return number + 1
+        return 0
 
     def _pieces(self, paragraph):
         if len(paragraph.text) <= MAXIMUM_CHUNK_LENGTH:
