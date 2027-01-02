@@ -1,10 +1,10 @@
 ---
-tipo: concepto
-libro: spring-start-here
-capitulo: 
-dominio: 
-estado: pendiente
-tags: [concepto]
+type: concept
+book: spring-start-here
+chapter: 
+domain: 
+status: pending
+tags: [concept]
 ---
 # {{title}}
 
@@ -25,4 +25,4 @@ tags: [concepto]
 - Part of: [[MOC - ]]
 
 ## Sources in the book
-- [[Chapter note#Página N]]
+- [[Chapter note#Page N]]

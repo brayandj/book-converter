@@ -98,7 +98,7 @@ class FakeSnippetLlm:
 
 
 def make_generator(folder, llm, **options):
-    state = gt.StateStore(folder / "estado.json")
+    state = gt.StateStore(folder / "state.json")
     staging = gt.CardStaging(folder)
     generator = gt.CardGenerator(llm, gt.PromptTemplate.from_file(), state, staging, gt.GenerationOptions(**options))
     return generator, state, staging
@@ -399,7 +399,7 @@ class GeneratorTests(unittest.TestCase):
         self.assertEqual(len(llm.calls), 0)
         self.assertGreater(report.estimated_tokens, 100)
         self.assertEqual(staging.notes(), [])
-        self.assertFalse((self.folder / "estado.json").exists())
+        self.assertFalse((self.folder / "state.json").exists())
 
     def test_repeated_front_and_cap_per_highlight(self):
         crowded = {"cards": [raw_basic("h1", front=f"Question number {n} about the parameter?", back=f"Answer {n}.") for n in range(5)] + [raw_basic("h1")], "skipped": []}
@@ -532,7 +532,7 @@ class SenderTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.state = gt.StateStore(Path(self.directory.name) / "estado.json")
+        self.state = gt.StateStore(Path(self.directory.name) / "state.json")
         self.cards = [make_card(f"c{n}", front=f"Question number {n} here?") for n in range(1, 4)]
         for card in self.cards:
             self.state.register_card(card.id)
@@ -605,14 +605,14 @@ class VerifierTests(unittest.TestCase):
 
 
 def write_sent_card(folder, card, nid):
-    cards = folder / "tarjetas"
+    cards = folder / "cards"
     cards.mkdir(parents=True, exist_ok=True)
     payload = {"version": 1, "note": card.note, "cards": [card.to_json()]}
     (cards / f"{card.note}.json").write_text(json.dumps(payload), encoding="utf8")
     state = {"version": 1, "highlights": {}, "cards": {card.id: {"status": "sent", "nid": nid, "error": ""}}}
-    (folder / "estado.json").write_text(json.dumps(state), encoding="utf8")
+    (folder / "state.json").write_text(json.dumps(state), encoding="utf8")
     highlight = {"id": card.highlight_id, "note": card.note, "page": card.page, "section": card.section, "text": card.source_highlight, "context": card.source_highlight}
-    (folder / "Subrayados.json").write_text(json.dumps({"version": 1, "highlights": [highlight]}), encoding="utf8")
+    (folder / "Highlights.json").write_text(json.dumps({"version": 1, "highlights": [highlight]}), encoding="utf8")
 
 
 def anki_note(nid, model, front_name, front, back_name, back):
@@ -726,7 +726,7 @@ class CodeUpdateTests(unittest.TestCase):
 class StateTests(unittest.TestCase):
     def test_state_round_trips_through_disk(self):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "sub" / "estado.json"
+            path = Path(folder) / "sub" / "state.json"
             state = gt.StateStore(path)
             state.mark_highlight("h", "skipped", "why")
             state.register_card("c")
@@ -760,7 +760,7 @@ class StateSaveTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
-        self.path = Path(self.directory.name) / "estado.json"
+        self.path = Path(self.directory.name) / "state.json"
         self.temporary = self.path.with_suffix(".tmp")
         self.sleeps = []
         state = gt.StateStore(self.path)
@@ -837,7 +837,7 @@ class CliTests(unittest.TestCase):
         self.addCleanup(self.directory.cleanup)
         self.folder = Path(self.directory.name)
         data = {"version": 1, "highlights": [{"id": "h1", "note": NOTE, "page": 186, "section": "S", "line": 3, "text": "t", "context": "c", "link": "[[x]]"}]}
-        (self.folder / "Subrayados.json").write_text(json.dumps(data), encoding="utf8")
+        (self.folder / "Highlights.json").write_text(json.dumps(data), encoding="utf8")
 
     def run_main(self, *argv, transport=None):
         output = io.StringIO()
@@ -889,9 +889,9 @@ class CliTests(unittest.TestCase):
         self.assertIn("Abre Anki", errors.getvalue())
 
     def test_unknown_highlights_format_is_rejected(self):
-        (self.folder / "Subrayados.json").write_text(json.dumps({"version": 9, "highlights": []}), encoding="utf8")
+        (self.folder / "Highlights.json").write_text(json.dumps({"version": 9, "highlights": []}), encoding="utf8")
         with self.assertRaises(ValueError):
-            gt.load_highlights(self.folder / "Subrayados.json")
+            gt.load_highlights(self.folder / "Highlights.json")
 
 
 if __name__ == "__main__":

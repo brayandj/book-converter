@@ -71,9 +71,9 @@ Limits: Reading view only; highlighting needs the CSS Custom Highlight API (Chro
 Highlights in the vault become Anki cards. The card back links to the highlighted paragraph in Obsidian when that passage can be anchored, and to the page when the highlight sits in a table or the Kindle wording is not in the converted note.
 
 ```
-python study/extraer_subrayados.py "path/to/vault/Estudio"
-python study/generar_tarjetas.py generar --estudio "path/to/vault/Estudio" --capitulo 09
-python study/generar_tarjetas.py enviar --estudio "path/to/vault/Estudio" --capitulo 09
+python study/extraer_subrayados.py "path/to/vault/Study"
+python study/generar_tarjetas.py generar --estudio "path/to/vault/Study" --capitulo 09
+python study/generar_tarjetas.py enviar --estudio "path/to/vault/Study" --capitulo 09
 ```
 
 Cards are written in English by default. Sending uses the note types `Spring Reading Basic` and `Spring Reading Cloze`.

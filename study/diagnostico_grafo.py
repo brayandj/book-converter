@@ -7,8 +7,8 @@ from pathlib import Path
 WIKILINK = re.compile(r"\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]")
 TERM = re.compile(r"@[A-Za-z]+|\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\b")
 NON_ALPHANUMERIC = re.compile(r"[^a-z0-9]")
-GENERATED_FOLDERS = ("Subrayados", "tarjetas", "_plantillas")
-GENERATED_FILES = ("Diagnostico.md",)
+GENERATED_FOLDERS = ("Highlights", "cards", "_templates")
+GENERATED_FILES = ("Diagnosis.md",)
 DEFAULT_MINIMUM_MENTIONS = 2
 MINIMUM_MOC_CONCEPTS = 3
 MAXIMUM_LISTED_PAGES = 5
@@ -118,19 +118,19 @@ class DiagnosisReport:
 def build_parser():
     parser = argparse.ArgumentParser(description="Detecta huecos de aprendizaje a partir de enlaces y subrayados")
     parser.add_argument("bobeda", type=Path)
-    parser.add_argument("--estudio", type=Path, help="Carpeta de estudio (por defecto <bóveda>/Estudio)")
+    parser.add_argument("--estudio", type=Path, help="Study folder (default <vault>/Study)")
     parser.add_argument("--minimo", type=int, default=DEFAULT_MINIMUM_MENTIONS, help="Subrayados mínimos para considerar un término")
     return parser
 
 
 def main(argv=None):
     options = build_parser().parse_args(argv)
-    study = options.estudio or options.bobeda / "Estudio"
+    study = options.estudio or options.bobeda / "Study"
     excluded = [study / name for name in GENERATED_FOLDERS + GENERATED_FILES]
     diagnosis = GraphAnalyzer().analyze(
-        options.bobeda, study / "Conceptos", study / "MOC", study / "Subrayados.json", options.minimo, excluded
+        options.bobeda, study / "Concepts", study / "MOC", study / "Highlights.json", options.minimo, excluded
     )
-    report = study / "Diagnostico.md"
+    report = study / "Diagnosis.md"
     report.write_text(DiagnosisReport().render(diagnosis), encoding="utf8")
     print(f"Conceptos: {len(diagnosis.concepts)} | huérfanos: {len(diagnosis.orphans)} | sin MOC: {len(diagnosis.outside_mocs)} | brechas: {len(diagnosis.gaps)} -> {report}")
 

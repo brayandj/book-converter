@@ -103,11 +103,11 @@ def render(highlights, vault):
         by_chapter.setdefault(h.chapter, []).append(h)
     lines = [
         "---",
-        "tipo: subrayados",
-        "fuente: Kindle Notebook Export",
-        "libro: Spring Start Here",
-        "autor: Laurențiu Spilcă",
-        "tags: [kindle, libro/spring-start-here]",
+        "type: highlights",
+        "source: Kindle Notebook Export",
+        "book: Spring Start Here",
+        "author: Laurențiu Spilcă",
+        "tags: [kindle, book/spring-start-here]",
         "---",
         "",
         "# Kindle highlights — Spring Start Here",
@@ -143,7 +143,7 @@ def main(argv=None):
     )
     parser.add_argument("html", type=Path, help="Archivo HTML exportado por Kindle")
     parser.add_argument("-o", "--salida", type=Path, required=True,
-                        help="Archivo .md de salida (p. ej. spring-notes/Estudio/Kindle - Spring Start Here.md)")
+                        help="Archivo .md de salida (p. ej. spring-notes/Study/Kindle - Spring Start Here.md)")
     parser.add_argument("--boveda", type=Path, default=None,
                         help="Carpeta de la bóveda, para enlazar los capítulos (opcional)")
     options = parser.parse_args(argv)

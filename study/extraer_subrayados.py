@@ -16,9 +16,9 @@ BLOCK_ID = re.compile(r" \^([A-Za-z0-9-]+)\s*$")
 MAXIMUM_CONTEXT_LENGTH = 500
 IDENTIFIER_LENGTH = 12
 JSON_VERSION = 1
-DEFAULT_REPORT = "Subrayados.md"
-HIGHLIGHTS_JSON = "Subrayados.json"
-HIGHLIGHTS_FOLDER = "Subrayados"
+DEFAULT_REPORT = "Highlights.md"
+HIGHLIGHTS_JSON = "Highlights.json"
+HIGHLIGHTS_FOLDER = "Highlights"
 
 
 def clean(text):
@@ -186,9 +186,9 @@ class NoteReportWriter:
         for note, highlights in highlights_by_note.items():
             lines = [
                 "---",
-                f"tags: [subrayados, libro/{self._book_tag}]",
-                f'fuente: "[[{note}]]"',
-                f"subrayados: {len(highlights)}",
+                f"tags: [highlights, book/{self._book_tag}]",
+                f'source: "[[{note}]]"',
+                f"highlights: {len(highlights)}",
                 "---",
                 f"# Highlights — {note}",
                 "",

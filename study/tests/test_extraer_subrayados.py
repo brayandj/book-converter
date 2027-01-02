@@ -77,8 +77,8 @@ class ExtractorTests(unittest.TestCase):
             vault = Path(folder)
             (vault / "09 Cap 08.md").write_text("\n".join(NOTE), encoding="utf8")
             (vault / "10 Cap 09.md").write_text("sin subrayados", encoding="utf8")
-            (vault / "Subrayados.md").write_text("==ignorado==", encoding="utf8")
-            result = collect(vault, "Subrayados.md")
+            (vault / "Highlights.md").write_text("==ignorado==", encoding="utf8")
+            result = collect(vault, "Highlights.md")
             self.assertEqual(list(result), ["09 Cap 08"])
 
 
@@ -133,9 +133,9 @@ class OutputTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             NoteReportWriter(Path(folder), "spring-start-here").write(self.by_note)
             content = (Path(folder) / "09 Cap 08.md").read_text(encoding="utf8")
-            self.assertTrue(content.startswith("---\ntags: [subrayados, libro/spring-start-here]\n"))
-            self.assertIn('fuente: "[[09 Cap 08]]"', content)
-            self.assertIn("subrayados: 3", content)
+            self.assertTrue(content.startswith("---\ntags: [highlights, book/spring-start-here]\n"))
+            self.assertIn('source: "[[09 Cap 08]]"', content)
+            self.assertIn("highlights: 3", content)
             self.assertIn("[[09 Cap 08#Página 187]]", content)
 
 
@@ -176,13 +176,13 @@ class CollectionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             vault = Path(folder)
             (vault / "Libros").mkdir()
-            (vault / "Estudio").mkdir()
+            (vault / "Study").mkdir()
             (vault / ".obsidian").mkdir()
             (vault / "Libros" / "Cap 01.md").write_text("==a==", encoding="utf8")
-            (vault / "Estudio" / "Salida.md").write_text("==b==", encoding="utf8")
+            (vault / "Study" / "Salida.md").write_text("==b==", encoding="utf8")
             (vault / ".obsidian" / "x.md").write_text("==c==", encoding="utf8")
             self.assertEqual(collect(vault, "", recursive=False), {})
-            self.assertEqual(list(collect(vault, "", recursive=True, excluded=[vault / "Estudio"])), ["Cap 01"])
+            self.assertEqual(list(collect(vault, "", recursive=True, excluded=[vault / "Study"])), ["Cap 01"])
 
     def test_same_note_name_in_two_folders_keeps_both_sets(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -196,25 +196,25 @@ class CollectionTests(unittest.TestCase):
 class CliTests(unittest.TestCase):
     def test_default_behaviour_still_writes_the_single_report(self):
         options = build_parser().parse_args(["bóveda"])
-        self.assertEqual(resolve_outputs(options), (Path("Subrayados.md"), None, None))
+        self.assertEqual(resolve_outputs(options), (Path("Highlights.md"), None, None))
 
     def test_estudio_writes_json_and_per_note_folder_without_the_single_report(self):
-        options = build_parser().parse_args(["bóveda", "--estudio", "Estudio"])
+        options = build_parser().parse_args(["bóveda", "--estudio", "Study"])
         report, json_path, notes_folder = resolve_outputs(options)
-        self.assertEqual((report, json_path, notes_folder), (None, Path("Estudio/Subrayados.json"), Path("Estudio/Subrayados")))
+        self.assertEqual((report, json_path, notes_folder), (None, Path("Study/Highlights.json"), Path("Study/Highlights")))
 
     def test_main_end_to_end(self):
         with tempfile.TemporaryDirectory() as folder:
             vault = Path(folder)
             (vault / "09 Cap 08.md").write_text("\n".join(NOTE), encoding="utf8")
-            main([str(vault), "--estudio", str(vault / "Estudio"), "--etiqueta", "spring-start-here"])
-            data = json.loads((vault / "Estudio" / "Subrayados.json").read_text(encoding="utf8"))
+            main([str(vault), "--estudio", str(vault / "Study"), "--etiqueta", "spring-start-here"])
+            data = json.loads((vault / "Study" / "Highlights.json").read_text(encoding="utf8"))
             self.assertEqual(len(data["highlights"]), 3)
             self.assertTrue(data["highlights"][0]["block"])
             self.assertIn("#^", data["highlights"][0]["link"])
             self.assertIn("^" + data["highlights"][0]["block"], (vault / "09 Cap 08.md").read_text(encoding="utf8"))
-            self.assertTrue((vault / "Estudio" / "Subrayados" / "09 Cap 08.md").exists())
-            self.assertFalse((vault / "Subrayados.md").exists())
+            self.assertTrue((vault / "Study" / "Highlights" / "09 Cap 08.md").exists())
+            self.assertFalse((vault / "Highlights.md").exists())
 
 
 if __name__ == "__main__":

@@ -1,0 +1,14 @@
+filters:
+  and:
+    - file.inFolder("Study/Concepts")
+views:
+  - type: table
+    name: Concepts by status
+    groupBy:
+      property: status
+      direction: ASC
+    order:
+      - file.name
+      - chapter
+      - domain
+      - status
