@@ -6,7 +6,7 @@ TEMPLATES_FOLDER = Path(__file__).with_name("plantillas")
 STUDY_FOLDERS = ("Conceptos", "MOC", "_plantillas")
 # In order of preference; the last one is created when the vault has neither.
 SUMMARY_FOLDERS = ("Resumenes", "Resúmenes")
-CHAPTER_NOTE = re.compile(r"^\d+ Cap (\d+)")
+CHAPTER_NOTE = re.compile(r"^\d+ (?:Cap|Chapter) (\d+)")
 SUMMARY_TEMPLATE = "Resumen.md"
 
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 HIGHLIGHT = re.compile(r"==(?=\S)(.+?)(?<=\S)==")
 HTML_TAG = re.compile(r"<[^>]+>")
-PAGE_HEADING = re.compile(r"^###### Página (\d+)$")
+PAGE_HEADING = re.compile(r"^###### (?:Página|Page) (\d+)$")
 SECTION_HEADING = re.compile(r"^#{1,5}\s+(.*)$")
 LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 SPACES = re.compile(r"\s+")
@@ -44,12 +44,13 @@ class Highlight:
     line: int = 0
     id: str = ""
     block: str = ""
+    page_word: str = "Página"
 
     @property
     def link(self):
         if self.note and self.block:
             return f"[[{self.note}#^{self.block}]]"
-        target = f"{self.note}#Página {self.page}" if self.page else self.note
+        target = f"{self.note}#{self.page_word} {self.page}" if self.page else self.note
         return f"[[{target}]]"
 
 
@@ -59,19 +60,21 @@ class Paragraph:
     line: int
     page: int
     section: str
+    page_word: str = "Página"
 
 
 class ParagraphReader:
     def read(self, lines):
         paragraphs = []
         page = 0
+        page_word = "Página"
         section = ""
         inside_code = False
         buffer = []
         start = 0
         for number, line in enumerate(lines, start=1):
             if line.startswith(FENCE):
-                self._flush(paragraphs, buffer, start, page, section)
+                self._flush(paragraphs, buffer, start, page, section, page_word)
                 buffer = []
                 inside_code = not inside_code
                 continue
@@ -80,25 +83,26 @@ class ParagraphReader:
             page_match = PAGE_HEADING.match(line)
             heading = SECTION_HEADING.match(line)
             if page_match or heading or not line.strip():
-                self._flush(paragraphs, buffer, start, page, section)
+                self._flush(paragraphs, buffer, start, page, section, page_word)
                 buffer = []
                 if page_match:
                     page = int(page_match.group(1))
+                    page_word = "Page" if line.startswith("###### Page ") else "Página"
                 elif heading:
                     section = clean(heading.group(1))
                 continue
             if LIST_ITEM.match(line) or line.lstrip().startswith("|"):
-                self._flush(paragraphs, buffer, start, page, section)
+                self._flush(paragraphs, buffer, start, page, section, page_word)
                 buffer = []
             if not buffer:
                 start = number
             buffer.append(line.strip())
-        self._flush(paragraphs, buffer, start, page, section)
+        self._flush(paragraphs, buffer, start, page, section, page_word)
         return paragraphs
 
-    def _flush(self, paragraphs, buffer, start, page, section):
+    def _flush(self, paragraphs, buffer, start, page, section, page_word="Página"):
         if buffer:
-            paragraphs.append(Paragraph(" ".join(buffer), start, page, section))
+            paragraphs.append(Paragraph(" ".join(buffer), start, page, section, page_word))
 
 
 class HighlightExtractor:
@@ -113,7 +117,10 @@ class HighlightExtractor:
                 occurrence = occurrences.get(key, 0)
                 occurrences[key] = occurrence + 1
                 highlights.append(
-                    Highlight(text, paragraph.page, paragraph.section, context, note, paragraph.line, identify(note, key, occurrence))
+                    Highlight(
+                        text, paragraph.page, paragraph.section, context, note, paragraph.line,
+                        identify(note, key, occurrence), page_word=paragraph.page_word,
+                    )
                 )
         return highlights
 

@@ -12,6 +12,7 @@ from figure_replacer import FigureReplacer, figure_image_path
 from front_pages import COVER_IMAGE, FrontMatterReplacer, TITLE_PAGE_IMAGE
 from page_marker_inserter import PageMarkerInserter
 from pdf_figures import FigureLocator, FigureRenderer
+from book_language import detect_language, labels_for
 from chapter_splitter import ChapterSplitter, HomeNoteBuilder, NavigationAdder, Note
 from pdf_book import PdfBook
 from pdf_pages import ChapterOpenerLocator, PageStartBuilder
@@ -32,13 +33,14 @@ def convert(source_docx, source_pdf, output_directory, title=None, author=None):
     prepared_docx.unlink()
     markdown_path = output_directory / "libro.md"
     markdown = SMALLCAPS_SPAN.sub(r"\1", ANCHOR_SPAN.sub("", markdown_path.read_text(encoding="utf8")))
-    enriched, opener_pages = enrich_with_pdf(markdown, source_pdf, output_directory)
+    language = _pdf_language(source_pdf)
+    enriched, opener_pages = enrich_with_pdf(markdown, source_pdf, output_directory, language)
     colored = render_accent_spans(enriched)
     lines = Dehyphenator().apply([line for line in colored.split("\n") if not ORPHAN_PAGE_NUMBER.match(line)])
-    notes = ChapterSplitter().split(lines, opener_pages)
+    notes = ChapterSplitter(language=language).split(lines, opener_pages)
     with pymupdf.open(source_pdf) as document:
-        home_builder = build_home(document.metadata, source_pdf, title, author)
-    write_notes(notes, home_builder, output_directory)
+        home_builder = build_home(document.metadata, source_pdf, title, author, language)
+    write_notes(notes, home_builder, output_directory, language)
     markdown_path.unlink()
 
 
@@ -49,21 +51,30 @@ def convert_from_pdf(source_pdf, output_directory, title=None, author=None):
         notes = book.notes()
         output_directory.mkdir(parents=True, exist_ok=True)
         book.render_images(output_directory)
-        write_notes(notes, build_home(document.metadata, source_pdf, title, author), output_directory)
+        language = book.language
+        write_notes(notes, build_home(document.metadata, source_pdf, title, author, language), output_directory, language)
     print(f"notas: {len(notes) + 1} | figuras: {len(book.figures)}")
 
 
-def build_home(metadata, source_pdf, title=None, author=None):
+def build_home(metadata, source_pdf, title=None, author=None, language="es"):
     return HomeNoteBuilder(
         title or metadata.get("title") or source_pdf.stem,
         author if author is not None else metadata.get("author", ""),
+        language,
     )
 
 
-def write_notes(notes, home_builder, output_directory):
-    home = Note("00 Inicio", "Inicio", home_builder.build(notes))
-    for note in [home] + NavigationAdder().add(notes):
+def write_notes(notes, home_builder, output_directory, language="es"):
+    labels = labels_for(language)
+    home = Note(labels["home_file"], labels["home_title"], home_builder.build(notes))
+    for note in [home] + NavigationAdder(language).add(notes):
         (output_directory / f"{note.name}.md").write_text("\n".join(note.lines), encoding="utf8")
+
+
+def _pdf_language(source_pdf):
+    with pymupdf.open(source_pdf) as document:
+        texts = [page.get_text() for page in document]
+    return detect_language(texts)
 
 
 def run_pandoc(prepared_docx, output_directory):
@@ -81,7 +92,7 @@ def run_pandoc(prepared_docx, output_directory):
     )
 
 
-def enrich_with_pdf(markdown, source_pdf, output_directory):
+def enrich_with_pdf(markdown, source_pdf, output_directory, language="es"):
     document = pymupdf.open(source_pdf)
     figures = FigureLocator(document).locate_all()
     replacement = FigureReplacer().replace(markdown.split("\n"), figures)
@@ -92,7 +103,7 @@ def enrich_with_pdf(markdown, source_pdf, output_directory):
     start_builder = PageStartBuilder(document)
     page_starts = start_builder.build(figures, placed_labels)
     opener_pages = ChapterOpenerLocator(document, start_builder.printed_numbers()).locate()
-    lines, approximated_pages = PageMarkerInserter().insert(front_lines, page_starts)
+    lines, approximated_pages = PageMarkerInserter(labels_for(language)["page"]).insert(front_lines, page_starts)
     print(f"figuras en el PDF: {len(figures)} | reemplazadas en el libro: {len(replacement.placed)}")
     print(f"paginas con marcador: {len(page_starts)} (ubicadas por aproximacion: {approximated_pages})")
     print(f"figuras sin reemplazar: {sorted(set(f.file_label for f in figures) - placed_labels)}")

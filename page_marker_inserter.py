@@ -18,6 +18,9 @@ class Insertion:
 
 
 class PageMarkerInserter:
+    def __init__(self, page_word="Página"):
+        self._page_heading = f"###### {page_word} "
+
     def insert(self, lines, page_starts):
         stream, line_starts = self._normalized_stream(lines)
         fence_openings = self._fence_openings(lines)
@@ -37,7 +40,7 @@ class PageMarkerInserter:
             cursor = located[1] + 1
         insertions += self._approximate(lines, fence_openings, insertions, missing)
         for insertion in sorted(insertions, key=lambda item: (item.line, item.page_number), reverse=True):
-            lines[insertion.line:insertion.line] = ["", f"{PAGE_HEADING_PREFIX}{insertion.page_number}", ""]
+            lines[insertion.line:insertion.line] = ["", f"{self._page_heading}{insertion.page_number}", ""]
         return lines, missing
 
     def _approximate(self, lines, fence_openings, located, missing):

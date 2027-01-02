@@ -240,5 +240,14 @@ class IndexTests(unittest.TestCase):
         self.assertEqual(reader.read([(page, 93.2)]), ["    - choosing [[02 Cap 01 - A#Página 7|7]]"])
 
 
+class LanguageTests(unittest.TestCase):
+    def test_english_and_spanish_are_told_apart(self):
+        from book_language import detect_language, restore_ligatures
+
+        self.assertEqual(detect_language(["The bean is created in the context."]), "en")
+        self.assertEqual(detect_language(["El bean se crea en el contexto de la aplicación."]), "es")
+        self.assertEqual(restore_ligatures("Th is confi guration", {"this", "configuration"}), "This configuration")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -15,9 +15,10 @@ NUMBER = re.compile(r"\d{1,3}")
 
 
 class IndexReader:
-    def __init__(self, text, note_of_page):
+    def __init__(self, text, note_of_page, page_word="Página"):
         self._text = text
         self._note_of_page = note_of_page
+        self._page_word = page_word
 
     def read(self, pages_with_margins):
         entries = []
@@ -69,4 +70,4 @@ class IndexReader:
 
     def _link(self, match):
         note = self._note_of_page.get(int(match.group(0)))
-        return f"[[{note}#Página {match.group(0)}|{match.group(0)}]]" if note else match.group(0)
+        return f"[[{note}#{self._page_word} {match.group(0)}|{match.group(0)}]]" if note else match.group(0)

@@ -71,36 +71,36 @@ class PdfRouteTests(unittest.TestCase):
         self.assertEqual(
             sorted(self.notes),
             [
-                "00 Inicio", "01 Portada y contenido", "02 Cap 01 - First steps",
-                "03 Apéndices", "04 Índice alfabético",
+                "00 Home", "01 Cover and contents", "02 Chapter 01 - First steps",
+                "03 Appendix", "04 Index",
             ],
         )
         self.assertTrue(self.cover_exists)
-        self.assertTrue(self.notes["00 Inicio"].startswith("# Imaginary Book\n\nNobody Real\n"))
+        self.assertTrue(self.notes["00 Home"].startswith("# Imaginary Book\n\nNobody Real\n"))
 
     def test_chapter_keeps_code_indentation_and_printed_page_numbers(self):
-        chapter = self.notes["02 Cap 01 - First steps"]
+        chapter = self.notes["02 Chapter 01 - First steps"]
 
         self.assertIn("```java\npublic class Greeter {\n  String greet() {\n    return \"hi\";\n  }\n}\n```", chapter)
         self.assertIn("```yaml\nserver:\n  port: 8080\n```", chapter)
-        self.assertLess(chapter.index("###### Página 2"), chapter.index("public class Greeter"))
-        self.assertLess(chapter.index("###### Página 3"), chapter.index("server:"))
+        self.assertLess(chapter.index("###### Page 2"), chapter.index("public class Greeter"))
+        self.assertLess(chapter.index("###### Page 3"), chapter.index("server:"))
         self.assertIn("Part 1. Basics", chapter)
         self.assertIn("Chapter 1. First steps", chapter)
 
     def test_front_matter_links_chapters_and_sections(self):
-        front = self.notes["01 Portada y contenido"]
+        front = self.notes["01 Cover and contents"]
 
-        self.assertIn("## Índice de capítulos", front)
-        self.assertIn("- [[02 Cap 01 - First steps|1. First steps]]", front)
-        self.assertIn("[[02 Cap 01 - First steps#Página 3|1.1 Settings]]", front)
+        self.assertIn("## Chapter links", front)
+        self.assertIn("- [[02 Chapter 01 - First steps|1. First steps]]", front)
+        self.assertIn("[[02 Chapter 01 - First steps#Page 3|1.1 Settings]]", front)
         self.assertIn("This preface was written for a test.", front)
 
     def test_index_page_numbers_link_to_their_markers(self):
-        index = self.notes["04 Índice alfabético"]
+        index = self.notes["04 Index"]
 
         self.assertIn(
-            "- greeter [[02 Cap 01 - First steps#Página 2|2]], [[02 Cap 01 - First steps#Página 3|3]]", index
+            "- greeter [[02 Chapter 01 - First steps#Page 2|2]], [[02 Chapter 01 - First steps#Page 3|3]]", index
         )
 
     def test_a_pdf_without_outline_is_reported(self):

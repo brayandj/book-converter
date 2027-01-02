@@ -689,6 +689,12 @@ class CardFormatter:
     def code_block(self, code):
         return f'<pre><code class="language-java">{highlight_java(code)}</code></pre>'
 
+    def _page_word(self, note):
+        path = Path(self._vault) / f"{note}.md" if self._vault else None
+        if path and path.is_file() and "###### Page " in path.read_text(encoding="utf8"):
+            return "Page"
+        return "Página"
+
     def source(self, card):
         label = f"{self._book} · {short_note(card.note)}" + (f" · p. {card.page}" if card.page else "")
         safe_label = html.escape(label, quote=False)
@@ -697,7 +703,7 @@ class CardFormatter:
         if card.block:
             target = f"{card.note}#^{card.block}"
         else:
-            target = f"{card.note}#Página {card.page}" if card.page else card.note
+            target = f"{card.note}#{self._page_word(card.note)} {card.page}" if card.page else card.note
         href = f"obsidian://open?vault={quote(self._vault)}&file={quote(target)}"
         return f'<small><a href="{html.escape(href, quote=True)}">{safe_label}</a></small>'
 

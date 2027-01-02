@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import pymupdf
 
+from book_language import detect_language, labels_for, restore_ligatures
 from chapter_splitter import FORBIDDEN_FILE_CHARACTERS, Note
 from figure_replacer import figure_image_path
 from front_pages import COVER_IMAGE
@@ -95,25 +96,34 @@ def _index_end(document, start):
     return end
 
 
-def chapter_note_name(chapter):
+def chapter_note_name(chapter, labels):
     safe_title = FORBIDDEN_FILE_CHARACTERS.sub("", chapter.title)
-    return f"{chapter.number + 1:02d} Cap {chapter.number:02d} - {safe_title}"
+    return labels["chapter_file"].format(order=chapter.number + 1, number=chapter.number, title=safe_title)
 
 
 class PdfBook:
     def __init__(self, document):
         self._document = document
         self._numbers = PageStartBuilder(document).printed_numbers()
-        vocabulary = Vocabulary(clean(line.text) for page in document for line in page_lines(page))
+        texts = [clean(line.text) for page in document for line in page_lines(page)]
+        vocabulary = Vocabulary(texts)
+        self._language = detect_language(texts)
+        self._labels = labels_for(self._language)
+        self._words = {word.lower() for text in texts for word in re.findall(r"[A-Za-z]+", text)}
         self._text = ParagraphText(vocabulary)
-        self._writer = MarkdownWriter(vocabulary)
+        self._writer = MarkdownWriter(vocabulary, self._labels["page"])
         self.figures = []
+        self._back_cover_pages = []
+
+    @property
+    def language(self):
+        return self._language
 
     def notes(self):
         outline = read_outline(self._document)
-        chapter_names = [chapter_note_name(chapter) for chapter in outline.chapters]
-        appendix_name = f"{len(chapter_names) + 2:02d} Apéndices"
-        index_name = f"{len(chapter_names) + 3:02d} Índice alfabético"
+        chapter_names = [chapter_note_name(chapter, self._labels) for chapter in outline.chapters]
+        appendix_name = f"{len(chapter_names) + 2:02d} {self._labels['appendix_title']}"
+        index_name = f"{len(chapter_names) + 3:02d} {self._labels['index_title']}"
         note_of_page = {}
         for name, section in zip(chapter_names + [appendix_name], outline.chapters + [outline.appendix]):
             for page in range(section.start, section.end):
@@ -122,16 +132,19 @@ class PdfBook:
 
         notes = [self._front_note(outline, chapter_names, appendix_name, index_name, note_of_page)]
         for name, chapter in zip(chapter_names, outline.chapters):
-            notes.append(Note(name, f"Capítulo {chapter.number}. {chapter.title}", self._chapter_lines(chapter)))
+            title = self._labels["chapter_title"].format(number=chapter.number, title=chapter.title)
+            notes.append(Note(name, title, self._chapter_lines(chapter)))
         appendix_title = self._appendix_title(outline.appendix)
-        notes.append(Note(appendix_name, "Apéndices", self._section_lines(outline.appendix, appendix_title)))
-        notes.append(Note(index_name, "Índice alfabético", self._index_lines(outline.index, note_of_page)))
+        notes.append(Note(appendix_name, self._labels["appendix_title"], self._section_lines(outline.appendix, appendix_title)))
+        notes.append(Note(index_name, self._labels["index_title"], self._index_lines(outline.index, note_of_page)))
         return notes
 
     def render_images(self, output_directory):
         (output_directory / "imagenes" / "figuras").mkdir(parents=True, exist_ok=True)
         renderer = FigureRenderer(self._document)
         renderer.render_page(0, output_directory / COVER_IMAGE)
+        for page_index in self._back_cover_pages:
+            renderer.render_page(page_index, output_directory / f"imagenes/figuras/back-cover-{page_index + 1}.png")
         for figure in self.figures:
             caption_lines = [pymupdf.Rect(line.x0, line.y0, line.x1, line.y1) for line in figure.caption.lines]
             blanks = tuple(rect for rect in caption_lines if rect.intersects(figure.region))
@@ -174,12 +187,12 @@ class PdfBook:
         return self._writer.write(join_pages(pages))
 
     def _front_note(self, outline, chapter_names, appendix_name, index_name, note_of_page):
-        lines = ["", f"![Portada]({COVER_IMAGE})", ""]
+        lines = ["", f"![{self._labels['cover_alt']}]({COVER_IMAGE})", ""]
         printed = [section for section in outline.front if not section.title.lower().startswith(READING_FRONT)]
         reading = [section for section in outline.front if section.title.lower().startswith(READING_FRONT)]
         for section in printed:
             lines += self._front_section(section)
-        lines += ["## Índice de capítulos", ""]
+        lines += [f"## {self._labels['chapter_links']}", ""]
         part_number = 0
         for name, chapter in zip(chapter_names, outline.chapters):
             if chapter.part and chapter.part[0] != part_number:
@@ -193,7 +206,46 @@ class PdfBook:
         lines += [f"- [[{index_name}|Index]]", ""]
         for section in reading:
             lines += self._front_section(section)
-        return Note("01 Portada y contenido", "Portada y contenido", lines)
+        lines += self._back_cover_lines(outline)
+        return Note(self._labels["front_file"], self._labels["front_title"], lines)
+
+    def _back_cover_lines(self, outline):
+        start = outline.index.end
+        pages = [
+            index for index in range(start, len(self._document))
+            if any(line.text.strip() for line in page_lines(self._document[index]))
+        ]
+        self._back_cover_pages = pages
+        if not pages:
+            return []
+        lines = [f"## {self._labels['back_cover']}", ""]
+        for index in pages:
+            lines += [f"![Back cover](imagenes/figuras/back-cover-{index + 1}.png)", ""]
+            lines += self._back_cover_text(index)
+        return lines
+
+    def _back_cover_text(self, page_index):
+        page = self._document[page_index]
+        raw = [line for line in page_lines(page) if line.text.strip()]
+        middle = page.rect.width / 2
+        columns = [
+            sorted((line for line in raw if line.x0 < middle), key=lambda line: line.y0),
+            sorted((line for line in raw if line.x0 >= middle), key=lambda line: line.y0),
+        ]
+        written = []
+        for column in columns:
+            pending_drop = ""
+            for line in column:
+                text = restore_ligatures(" ".join(line.text.split()), self._words)
+                if len(text) == 1 and text.isalpha():
+                    pending_drop = text
+                    continue
+                if pending_drop:
+                    joined = pending_drop + text
+                    text = joined if joined.split()[0].lower() in self._words else pending_drop + " " + text
+                    pending_drop = ""
+                written += [text, ""]
+        return written
 
     def _front_section(self, section):
         lines = [f"## {section.title[:1].upper()}{section.title[1:]}", ""]
@@ -209,12 +261,12 @@ class PdfBook:
         for _, title, page in sections:
             number = self._numbers[page]
             if start <= page < end and number in note_of_page:
-                links.append(f"  - [[{note_of_page[number]}#Página {number}|{title}]]")
+                links.append(f"  - [[{note_of_page[number]}#{self._labels['page']} {number}|{title}]]")
         return links
 
     def _index_lines(self, index, note_of_page):
         pages = [(self._document[i], page_margin(i, page_lines(self._document[i]))) for i in range(index.start, index.end)]
-        reader = IndexReader(self._text, note_of_page)
+        reader = IndexReader(self._text, note_of_page, self._labels["page"])
         number = self._numbers[index.start]
         title = self._writer.block(Element("title", number, extra="Index"))
         return title + [""] + reader.read(pages)

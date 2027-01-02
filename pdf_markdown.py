@@ -65,8 +65,9 @@ def majority_page(element):
 
 
 class MarkdownWriter:
-    def __init__(self, vocabulary):
+    def __init__(self, vocabulary, page_word="Página"):
         self._text = ParagraphText(vocabulary)
+        self._page_heading = f"###### {page_word} "
 
     def write(self, stream):
         lines = []
@@ -81,7 +82,7 @@ class MarkdownWriter:
                 lines.append("")
                 in_sidebar = False
             while page is not None and pending and pending[0] <= page:
-                lines += [f"{PAGE_HEADING_PREFIX}{pending.pop(0)}", ""]
+                lines += [f"{self._page_heading}{pending.pop(0)}", ""]
             if element.style == "sidebar" and not in_sidebar and element.kind != "sidebar_title":
                 lines.append("> [!sia-sidebar]")
                 in_sidebar = True
@@ -101,7 +102,7 @@ class MarkdownWriter:
         if in_sidebar:
             lines.append("")
         for number in pending:
-            lines += [f"{PAGE_HEADING_PREFIX}{number}", ""]
+            lines += [f"{self._page_heading}{number}", ""]
         return lines
 
     def block(self, element):
