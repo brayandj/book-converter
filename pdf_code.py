@@ -39,6 +39,8 @@ def _row_text(line, margin):
     for span in line.spans:
         text = span.text.translate(TYPOGRAPHIC_REPLACEMENTS).replace("\u00a0", " ")
         if not text.strip():
+            if row and not row.endswith(" "):
+                row += " "
             continue
         width = span.size * CHARACTER_WIDTH_RATIO
         column = max(0, round((span.x0 - margin) / width))

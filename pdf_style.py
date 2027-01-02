@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from pdf_lines import page_lines
 
 MANNING_FONTS = ("FranklinGothic", "NewBaskerville")
-MONOSPACE = ("Courier", "Consolas", "Mono", "Menlo", "Inconsolata", "LiberationMono")
-INK = {0x000000, 0x262626, 0xFFFFFF}
+MONOSPACE = ("Courier", "Consolas", "Mono", "Menlo", "Inconsolata", "LiberationMono", "mplus1mn", "SourceCode")
+INK = {0x000000, 0x262626, 0x333333, 0xFFFFFF}
 
 
 @dataclass(frozen=True)
@@ -71,7 +71,6 @@ def learn_style(document):
     body = Counter()
     accents = Counter()
     accent_fonts = Counter()
-    caption_colors = Counter()
     code_fonts = Counter()
     title_sizes = Counter()
     title_fonts = Counter()
@@ -90,21 +89,32 @@ def learn_style(document):
                 code_fonts[first.font] += 1
             if len(text) >= 40 and first.color in INK and not _mono(first.font):
                 body[(first.font, first.size)] += 1
+            # Body-size colour is often a cross-reference, not the heading face.
             if first.color not in INK and first.size >= 10 and len(text) <= 90:
                 accents[first.color] += 1
                 accent_fonts[(first.font, first.size, first.color)] += 1
-            if text.startswith(("Figure ", "Table ")) and first.color not in INK:
-                caption_colors[first.color] += 1
             if first.size >= 18:
                 title_sizes[first.size] += 1
                 title_fonts[first.font] += 1
     body_font, body_size = body.most_common(1)[0][0] if body else ("serif", 10.0)
-    heading_color = accents.most_common(1)[0][0] if accents else 0x476B85
+    heading_color = accents.most_common(1)[0][0] if accents else 0x000000
     heading_choices = [
         (font, size) for (font, size, color), _count in accent_fonts.most_common()
-        if color == heading_color
+        if color == heading_color and size >= body_size + 1.5
     ]
-    heading_font, heading_size = heading_choices[0] if heading_choices else (body_font, body_size)
+    if heading_choices:
+        heading_font, heading_size = heading_choices[0]
+    else:
+        heading_font, heading_size, heading_color = _heading_from_size(document, body_font, body_size)
+    caption_colors = Counter()
+    for page in document:
+        for line in page_lines(page):
+            text = line.text.strip()
+            first = line.first
+            if text.startswith(("Figure ", "Table ")) and (
+                "Ital" in first.font or first.font.endswith("It") or first.size <= body_size - 0.5
+            ):
+                caption_colors[first.color] += 1
     caption_color = caption_colors.most_common(1)[0][0] if caption_colors else 0x656565
     code_font = code_fonts.most_common(1)[0][0] if code_fonts else "Courier"
     title_size = title_sizes.most_common(1)[0][0] if title_sizes else heading_size
@@ -114,6 +124,25 @@ def learn_style(document):
         body_font, body_size, heading_font, heading_size, heading_color,
         heading_font, max(body_size - 2, 8.0), caption_color, code_font, title_size, title_font,
     )
+
+
+def _heading_from_size(document, body_font, body_size):
+    """When headings are the same colour as the text, take the larger face used for short lines."""
+    choices = Counter()
+    colors = Counter()
+    for page in document:
+        for line in page_lines(page):
+            text = line.text.strip()
+            first = line.first
+            if not text or _mono(first.font) or len(text) > 80:
+                continue
+            if first.size >= body_size + 2 and first.font != body_font:
+                choices[(first.font, first.size)] += 1
+                colors[first.color] += 1
+    if not choices:
+        return body_font, body_size, 0x000000
+    font, size = choices.most_common(1)[0][0]
+    return font, size, colors.most_common(1)[0][0]
 
 
 def is_monospace(font):

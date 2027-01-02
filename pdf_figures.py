@@ -7,7 +7,7 @@ from PIL import Image, ImageChops, ImageDraw
 
 from pdf_blocks import block_text, dominant_font, is_body_block
 
-CAPTION_START = re.compile(r"^Figure ((?:\d+|[A-Z])(?:\.\d+)?)\b")
+CAPTION_START = re.compile(r"^Figure ((?:\d+|[A-Z])(?:[.\-]\d+)?)\b")
 CAPTION_FONT_PREFIX = "FranklinGothic"
 PAGE_NUMBER = re.compile(r"^\d{1,3}$")
 HEADER_BOTTOM = 42.0
@@ -70,7 +70,7 @@ class FigureLocator:
                 continue
             text = block_text(block)
             match = CAPTION_START.match(text)
-            if match and dominant_font(block).startswith(CAPTION_FONT_PREFIX):
+            if match:
                 full_text, continuation_rects = self._with_continuations(page, block, text)
                 yield match.group(1), self._text_rect(block), full_text, self._line_rects(block) + continuation_rects
 
@@ -85,8 +85,7 @@ class FigureLocator:
         )
         for block in followers:
             continues = (
-                dominant_font(block).startswith(CAPTION_FONT_PREFIX)
-                and abs(self._text_rect(block).x0 - self._text_rect(caption_block).x0) <= CAPTION_ALIGNMENT_TOLERANCE
+                abs(self._text_rect(block).x0 - self._text_rect(caption_block).x0) <= CAPTION_ALIGNMENT_TOLERANCE
                 and abs(self._largest_size(block) - size) <= CAPTION_SIZE_TOLERANCE
                 and -2 <= self._text_rect(block).y0 - bottom <= CAPTION_CONTINUATION_GAP
                 and block_text(block)
@@ -156,7 +155,10 @@ class FigureLocator:
     def _caption_style_lines(self, page, region, caption_rect):
         rects = []
         for block in page.get_text("dict")["blocks"]:
-            if block["type"] != 0 or not dominant_font(block).startswith(CAPTION_FONT_PREFIX):
+            if block["type"] != 0:
+                continue
+            text = block_text(block)
+            if not (text.startswith("Figure ") or text.startswith("Table ") or dominant_font(block).startswith(CAPTION_FONT_PREFIX)):
                 continue
             for rect in self._line_rects(block):
                 if rect.y0 >= caption_rect.y0 - 2 and rect.intersects(region):

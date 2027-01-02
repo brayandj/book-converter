@@ -1,12 +1,13 @@
 """Reads one PDF page into an ordered list of elements: headings, paragraphs, listings, figures and tables."""
 
+import re
 from dataclasses import dataclass, field
 
 import pymupdf
 
 from pdf_graphics import FIGURE_CAPTION, TABLE_CAPTION, find_captions, find_figures, find_tables
 from pdf_lines import (
-    classify, is_footer_number, is_running_header, merge_baselines, page_lines,
+    classify, is_running_footer, is_running_header, merge_baselines, page_lines,
 )
 
 EVEN_PAGE_MARGIN = 93.2
@@ -19,6 +20,8 @@ HEADING_LINE_GAP = 18.0
 TABLE_ROW_GAP = 13.0
 SAME_COLUMN = 3.5
 BULLET_FONTS = ("Wingdings2", "ZapfDingbats")
+BULLET_GLYPHS = ("•", "·", "●", "▪", "■")
+NUMBERED_ITEM = re.compile(r"^\d+[.)]\s")
 FIRST_BULLET_OFFSET = 15.6
 BULLET_LEVEL_WIDTH = 12.0
 FOOTNOTE_ZONE_RATIO = 0.7
@@ -71,7 +74,10 @@ def _center(line):
 
 def _is_bullet(line):
     first = line.first
-    return first.font in BULLET_FONTS and len(first.text.strip()) == 1 and first.text.strip() != "➥" \
+    glyph = first.text.strip()
+    if glyph in BULLET_GLYPHS and len(line.visible_spans) > 1:
+        return True
+    return first.font in BULLET_FONTS and len(glyph) == 1 and glyph != "➥" \
         and len(line.visible_spans) > 1
 
 
@@ -86,7 +92,7 @@ class PageReader:
         raw = page_lines(page)
         lines = [
             line for line in raw
-            if not is_running_header(line) and not is_footer_number(line, page.rect.height)
+            if not is_running_header(line) and not is_running_footer(line, page.rect.height, raw)
         ]
         margin = page_margin(page.number, lines)
         figures = find_figures(page, raw, margin)
@@ -181,8 +187,18 @@ class PageReader:
             return current if kind == "code" else None
         if current.kind == "listing":
             return current if kind == "listing_title" and gap < HEADING_LINE_GAP else None
-        if current.kind == "para" and current.bullet is not None and kind == "covers_item":
+        if current.kind == "para" and current.bullet is not None and kind in ("covers_item", "body"):
             return current if abs(row.x0 - current.continuation_x) <= SAME_COLUMN and gap <= PARAGRAPH_GAP else None
+        if NUMBERED_ITEM.match(row.text.strip()):
+            return None
+        if (
+            current.kind == "para" and current.lines
+            and NUMBERED_ITEM.match(current.lines[0].text.strip())
+            and kind == "body"
+            and 4 <= row.x0 - current.lines[0].x0 <= 20
+            and 0 <= gap <= PARAGRAPH_GAP
+        ):
+            return current
         if current.kind == "heading":
             same = HEADING_LEVELS.get(kind) == current.level and gap < HEADING_LINE_GAP
             return current if same and not row.first.text.strip()[0].isdigit() else None

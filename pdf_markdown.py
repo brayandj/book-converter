@@ -154,7 +154,7 @@ class MarkdownWriter:
             return [f"{'  ' * element.bullet}- {text}"]
         if element.list_level is not None:
             return [f"{'  ' * (element.list_level + 1)}{text}"]
-        if BLOCK_START.match(text):
+        if BLOCK_START.match(text) and not re.match(r"\d+[.)]\s", text):
             text = "\\" + text
         return [text] if text else []
 

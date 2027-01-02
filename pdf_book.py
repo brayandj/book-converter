@@ -118,11 +118,23 @@ def _index_end(document, start):
     return end
 
 
+def _repeats_chapter_title(element, chapter):
+    if element.kind not in ("heading", "title") or not element.lines:
+        return False
+    text = " ".join(element.lines[0].text.split()).lower()
+    title = chapter.title.lower()
+    return text in {title, f"chapter {chapter.number}", f"chapter {chapter.number}. {title}", f"chapter {chapter.number}: {title}"}
+
+
 def _index_page(page):
     lines = [line for line in page_lines(page) if line.text.strip()]
     if not lines:
         return False
-    entries = sum(1 for line in lines if line.first.size == INDEX_ENTRY_SIZE)
+    sizes = [line.first.size for line in lines if 7.0 <= line.first.size <= 11.0]
+    if not sizes:
+        return False
+    entry_size = max(set(sizes), key=sizes.count)
+    entries = sum(1 for size in sizes if abs(size - entry_size) <= 0.6)
     return entries >= 2 and entries >= len(lines) * 0.5
 
 
@@ -214,6 +226,8 @@ class PdfBook:
         chapter_page = chapter.part[2] if chapter.part else chapter.start
         for index in range(chapter.start, chapter.end):
             elements = self._read(index)
+            if index == chapter_page:
+                elements = [element for element in elements if not _repeats_chapter_title(element, chapter)]
             if chapter.part and index == chapter.start:
                 part_title = f"Part {chapter.part[0]}"
                 if chapter.part[1]:

@@ -22,6 +22,7 @@ SMALL_CAPITAL_SIZE = 7.6
 
 
 def clean(text):
+    text = text.replace("\u2010", "-").replace("\u2011", "-").replace("\u00ad", "")
     text = SPLIT_URL_SCHEME.sub("//", text.replace("\u00ad", "").replace("\u00a0", " "))
     return URL_DOT_GAP.sub(r"\1.\2", text)
 
@@ -67,14 +68,29 @@ class Vocabulary:
         both_are_words = self._words[last_part.lower()] > 2 and self._words[tail.lower()] > 2
         return not (both_are_words and len(last_part) > 3 and len(tail) > 3)
 
+    def rejoins_split_word(self, head_text, tail):
+        """Join `cus` and `tomer` when the line break split one word and left no hyphen."""
+        match = re.search(r"[A-Za-z]+$", head_text.rstrip())
+        if not match or not tail[:1].islower():
+            return False
+        head = match.group(0)
+        joined = (head + tail).lower()
+        # The fragment itself is counted as a word, because the line break left no hyphen.
+        if self._words[joined] <= self._standalone[head.lower()]:
+            return False
+        return len(head) <= 4 or len(tail) <= 4
+
 
 def style_of(span):
     if span.size < SUPERSCRIPT_SIZE and span.text.strip().isdigit():
         return "sup"
-    if span.font.startswith("Courier"):
+    if span.font.startswith("Courier") or "Mono" in span.font:
         return "code"
     bold = "Bold" in span.font
-    italic = "Italic" in span.font or "BoldItal" in span.font or span.font.endswith("BookItal")
+    italic = (
+        "Italic" in span.font or "BoldItal" in span.font or span.font.endswith("BookItal")
+        or "Ital" in span.font or span.font.endswith("It")
+    )
     if bold and italic:
         return "bolditalic"
     if italic:
@@ -92,6 +108,7 @@ def line_segments(line):
     previous = None
     for span in line.spans:
         text = span.text.lower() if is_small_capital(span) else span.text
+        text = text.replace("\u2010", "-").replace("\u2011", "-")
         if previous is not None and span.x0 - previous.x1 > 1.5 and previous.size < DROP_CAP_SIZE:
             if not previous.text.endswith(" ") and not text.startswith(" "):
                 segments.append(("plain", " "))
@@ -136,6 +153,8 @@ class ParagraphText:
             more_follows = tail_text[tail.end():].startswith("-")
             if self._vocabulary.joins_without_hyphen(head.group(0)[:-1], tail.group(0), more_follows):
                 segments[-1] = (style, text[:-1])
+        elif tail and self._vocabulary.rejoins_split_word(head_text, tail.group(0)):
+            return
         elif text.endswith("-") or text.endswith(NO_SPACE_AFTER):
             return
         elif URL_AT_END.search(head_text) and tail_text.startswith((".", "/")):

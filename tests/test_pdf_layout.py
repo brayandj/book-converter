@@ -65,6 +65,14 @@ class ParagraphTests(unittest.TestCase):
     def test_a_word_split_at_the_end_of_a_line_is_joined(self):
         self.assertEqual(self.text.markdown([text_line("the configu-"), text_line("ration")]), "the configuration")
 
+    def test_a_unicode_line_end_hyphen_is_joined(self):
+        text = ParagraphText(Vocabulary(["history", "the history of databases"]))
+        self.assertEqual(text.markdown([text_line("the his\u2010"), text_line("tory")]), "the history")
+
+    def test_a_word_split_without_a_hyphen_is_rejoined(self):
+        text = ParagraphText(Vocabulary(["both cus", "tomer records", "customer records", "the customer"]))
+        self.assertEqual(text.markdown([text_line("both cus"), text_line("tomer records")]), "both customer records")
+
     def test_a_compound_keeps_its_hyphen(self):
         cases = {
             ("a well-", "known fact"): "a well-known fact",
@@ -138,10 +146,12 @@ class CodeTests(unittest.TestCase):
             "html": ['<p th:text="${name}">x</p>'],
             "xml": ["<dependency>", "  <groupId>a</groupId>", "</dependency>"],
             "java": ["public class A {", "}"],
+            "sql": ["mysql< SELECT name", "    -> FROM corporation"],
         }
         for language, rows in cases.items():
             with self.subTest(language):
                 self.assertEqual(language_of(rows), language)
+        self.assertEqual(language_of(["mysql -u root -p;"]), "bash")
 
 
 class GraphicsTests(unittest.TestCase):
@@ -244,6 +254,22 @@ class ContentsTests(unittest.TestCase):
         self.assertNotIn("1.1", written[0])
         self.assertIn("1.1 What is a greeter?", written[2])
 
+    def test_words_beside_a_small_bullet_keep_a_readable_size(self):
+        page = FakePage(lines=[
+            line(
+                span("■", "ZapfDingbats", 4.0, 0xCCA659, x=180, width=6),
+                span("Defining the view", BODY, 10.0, 0xCCA659, x=188),
+                y=80,
+            ),
+        ])
+
+        written = contents_markdown(page)[0]
+
+        self.assertIn("Defining the view", written)
+        self.assertNotIn("■Defining", written)
+        self.assertRegex(written, r"Defining the view</span>")
+        self.assertNotRegex(written, r"font-size:0\.\d+em\">■?Defining")
+
 
 class IndexTests(unittest.TestCase):
     def test_a_repeated_column_heading_is_dropped_and_pages_are_linked(self):
@@ -287,6 +313,33 @@ class LanguageTests(unittest.TestCase):
         self.assertIn("color:#476B85", written[0])
         self.assertIn("FranklinGothic-DemiItal", written[0])
         self.assertIn("font-size:1.25em", written[0])
+
+    def test_generic_prose_is_not_promoted_to_a_heading_or_a_listing(self):
+        from dataclasses import replace
+        from pdf_style import DEFAULT_STYLE, use_style
+
+        use_style(replace(
+            DEFAULT_STYLE, manning=False, body_font="MinionPro-Regular", body_size=10.5,
+            heading_font="MinionPro-Regular", heading_size=10.5, heading_color=0x990000,
+            caption_color=0x000000,
+        ))
+
+        self.assertEqual(classify(text_line("parent hierarchy.", "MinionPro-It", 10.5)), "body")
+        self.assertEqual(classify(text_line("Introduction to Databases", "MyriadPro-SemiboldCond", 18.9)), "heading2")
+        self.assertEqual(classify(text_line("product records on the right", "UbuntuMono-Regular", 10.0)), "body")
+        self.assertEqual(classify(text_line("CREATE TABLE corporation", "UbuntuMono-Regular", 8.5)), "code")
+        self.assertEqual(classify(text_line("public interface Publisher<T> {", "mplus1mn-regular", 11.0)), "code")
+        self.assertEqual(
+            classify(text_line("Figure 1-2 shows how the accounts look in this system.", "MinionPro-Regular", 10.5, 0x990000)),
+            "body",
+        )
+        self.assertEqual(classify(text_line("Figure 1-2. Network view of account data", "MinionPro-It", 10.5)), "caption")
+
+    def test_a_numbered_step_stays_a_numbered_line(self):
+        element = Element("para", 1)
+        element.add(text_line("1. Find the customer record."), 93.2, 1)
+
+        self.assertEqual(MarkdownWriter(Vocabulary()).block(element), ["1. Find the customer record."])
 
 
 if __name__ == "__main__":

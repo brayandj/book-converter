@@ -5,8 +5,8 @@ import pymupdf
 
 from pdf_lines import HEADER_BOTTOM, WHITE, classify, is_footer_number, is_running_header
 
-FIGURE_CAPTION = re.compile(r"^Figure ((?:\d+|[A-Z])\.\d+)")
-TABLE_CAPTION = re.compile(r"^Table ((?:\d+|[A-Z])\.\d+)")
+FIGURE_CAPTION = re.compile(r"^Figure ((?:\d+|[A-Z])(?:[.\-]\d+)?)\b")
+TABLE_CAPTION = re.compile(r"^Table ((?:\d+|[A-Z])(?:[.\-]\d+)?)\b")
 CAPTION_LINE_GAP = 4.0
 PADDING = 5.0
 SIDE_CAPTION_OFFSET = 110.0
@@ -132,7 +132,11 @@ def _region_above(items, flow, caption, earlier):
         + [figure.caption.rect.y1 for figure in earlier if figure.caption.rect.y1 <= top - 2]
         + [HEADER_BOTTOM]
     )
-    inside = [item for item in items if item.y0 >= ceiling - 2 and item.y1 <= top + 4 and not item.is_empty]
+    # A screenshot can start a little above the header band and still belong under the caption.
+    inside = [
+        item for item in items
+        if item.y1 > ceiling and item.y0 >= ceiling - 16 and item.y1 <= top + 4 and not item.is_empty
+    ]
     inside += [item for item in items if item.is_empty and ceiling - 2 <= item.y0 <= top + 4]
     return _union(inside) if inside else None
 

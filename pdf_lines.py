@@ -11,6 +11,7 @@ NOTE_COLOR = 0x656565
 WHITE = 0xFFFFFF
 MAXIMUM_CODE_SIZE = 8.4
 NOTE_LABELS = ("NOTE", "TIP", "WARNING", "CAUTION")
+CAPTION_LABEL = re.compile(r"^(Figure|Table|Listing|Example)\s+[\w.-]+(?:[.:]|$)")
 
 
 @dataclass(frozen=True)
@@ -70,6 +71,18 @@ def is_running_header(line):
 
 def is_footer_number(line, page_height):
     return line.y0 > page_height - FOOTER_TOP_MARGIN and bool(PAGE_NUMBER.match(line.text.strip()))
+
+
+def is_running_footer(line, page_height, lines):
+    """A page number, or the section title printed on the same baseline as that number."""
+    if line.y0 <= page_height - FOOTER_TOP_MARGIN:
+        return False
+    if is_footer_number(line, page_height):
+        return True
+    return any(
+        is_footer_number(other, page_height) and abs(other.baseline - line.baseline) <= BASELINE_TOLERANCE
+        for other in lines
+    )
 
 
 def is_figure_text(line):
@@ -162,23 +175,46 @@ def _classify_generic(line, style, is_monospace):
         return "table_header" if first.size < style.body_size - 1 else "listing_title"
     if is_figure_text(line):
         return "figure_text"
-    if is_monospace(first.font) and first.size <= style.body_size:
+    # A whole line of monospace is a listing when it is clearly smaller or larger than the prose.
+    # Inline identifiers that wrap onto their own line stay near body size and remain prose.
+    whole_mono = all(is_monospace(span.font) for span in line.visible_spans)
+    if whole_mono and (first.size <= style.body_size - 1.2 or first.size >= style.body_size):
         return "code"
-    if text.startswith(("Figure ", "Table ")) and first.size <= style.body_size:
+    if _caption_line(text, first, style):
         return "caption"
-    if first.size >= 20 and "Italic" in first.font:
+    if first.size >= 20 and ("Italic" in first.font or first.font.endswith("It")):
         return "display_title"
-    if first.color == style.heading_color and first.size >= style.body_size:
-        if text.split()[0] in NOTE_LABELS:
+    heading_font = (
+        first.font != style.body_font
+        and style.heading_font
+        and first.font == style.heading_font
+        and style.heading_font != style.body_font
+    )
+    larger = first.size >= style.body_size + 1.5
+    accent = (
+        first.color == style.heading_color
+        and style.heading_color not in (0x000000, 0x262626, 0x333333)
+        and first.size >= style.body_size + 0.5
+    )
+    if (larger or heading_font or accent) and first.size >= style.body_size and not is_monospace(first.font):
+        if text.split() and text.split()[0] in NOTE_LABELS:
             return "note"
-        if first.size >= style.body_size + 2:
+        if first.size >= style.body_size + 6 or first.size >= 16:
             return "heading2"
-        if first.size >= style.body_size + 0.5:
+        if first.size >= style.body_size + 2:
             return "heading3"
         return "heading4"
-    if first.color == style.caption_color:
+    if first.color == style.caption_color and style.caption_color not in (0x000000, 0x262626, 0x333333):
         return "caption"
     return "body"
+
+
+def _caption_line(text, first, style):
+    if not text.startswith(("Figure ", "Table ", "Listing ", "Example ")) or first.size > style.body_size + 1:
+        return False
+    italic = "Ital" in first.font or first.font.endswith("It")
+    # A sentence that starts with "Figure 1-2 shows" is prose, not a caption.
+    return italic or first.size <= style.body_size - 0.5 or bool(CAPTION_LABEL.match(text))
 
 
 def merge_baselines(lines):
