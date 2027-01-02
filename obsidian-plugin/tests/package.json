@@ -2,7 +2,7 @@
   "name": "spring-audio-follow-tests",
   "private": true,
   "scripts": {
-    "test": "node alignment.test.js && node session.smoke.test.js"
+    "test": "node alignment.test.js && node session.smoke.test.js && node highlight.test.js"
   },
   "devDependencies": {
     "jsdom": "^26.0.0",

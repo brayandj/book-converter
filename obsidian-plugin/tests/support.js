@@ -9,13 +9,13 @@ Module._load = function (request, ...rest) {
   return originalLoad.call(this, request, ...rest);
 };
 
-const notesFolder = process.env.NOTES_FOLDER;
-if (!notesFolder) {
-  throw new Error("Define NOTES_FOLDER con la ruta de la carpeta 'Spring Start Here'");
-}
-
 module.exports = {
   pluginPath: path.join(__dirname, "..", "spring-audio-follow", "main.js"),
-  notesFolder,
+  get notesFolder() {
+    if (!process.env.NOTES_FOLDER) {
+      throw new Error("Define NOTES_FOLDER con la ruta de la carpeta 'Spring Start Here'");
+    }
+    return process.env.NOTES_FOLDER;
+  },
   timingFolder: process.env.TIMING_FOLDER || path.join(__dirname, "timing"),
 };
