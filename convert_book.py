@@ -13,6 +13,7 @@ from front_pages import COVER_IMAGE, FrontMatterReplacer, TITLE_PAGE_IMAGE
 from page_marker_inserter import PageMarkerInserter
 from pdf_figures import FigureLocator, FigureRenderer
 from chapter_splitter import ChapterSplitter, HomeNoteBuilder, NavigationAdder, Note
+from pdf_book import PdfBook
 from pdf_pages import ChapterOpenerLocator, PageStartBuilder
 
 SCRIPT_DIRECTORY = Path(__file__).parent
@@ -39,6 +40,17 @@ def convert(source_docx, source_pdf, output_directory, title=None, author=None):
         home_builder = build_home(document.metadata, source_pdf, title, author)
     write_notes(notes, home_builder, output_directory)
     markdown_path.unlink()
+
+
+def convert_from_pdf(source_pdf, output_directory, title=None, author=None):
+    """For a book with no Word file: the text, the code and the structure come from the PDF."""
+    with pymupdf.open(source_pdf) as document:
+        book = PdfBook(document)
+        notes = book.notes()
+        output_directory.mkdir(parents=True, exist_ok=True)
+        book.render_images(output_directory)
+        write_notes(notes, build_home(document.metadata, source_pdf, title, author), output_directory)
+    print(f"notas: {len(notes) + 1} | figuras: {len(book.figures)}")
 
 
 def build_home(metadata, source_pdf, title=None, author=None):
@@ -103,7 +115,7 @@ def render_figures(document, figures, output_directory):
 def build_parser():
     parser = argparse.ArgumentParser(
         description="Convierte un libro en una boveda de Obsidian",
-        usage="convert_book.py libro.docx libro.pdf carpeta_salida [--title T] [--author A]",
+        usage="convert_book.py [libro.docx] libro.pdf carpeta_salida [--title T] [--author A]",
     )
     parser.add_argument("paths", nargs="+", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--title", help="titulo del libro (por defecto, el de los metadatos del PDF)")
@@ -117,8 +129,10 @@ def main(argv=None):
     suffixes = [path.suffix.lower() for path in options.paths[:-1]]
     if suffixes == [".docx", ".pdf"]:
         convert(*options.paths, title=options.title, author=options.author)
+    elif suffixes == [".pdf"]:
+        convert_from_pdf(*options.paths, title=options.title, author=options.author)
     else:
-        parser.error("se esperan libro.docx libro.pdf carpeta_salida")
+        parser.error("se esperan libro.docx libro.pdf carpeta_salida, o libro.pdf carpeta_salida")
 
 
 if __name__ == "__main__":

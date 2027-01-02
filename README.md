@@ -1,6 +1,6 @@
 # book-converter
 
-Converts a technical book (Word + PDF) into an Obsidian vault: one note per chapter, syntax-highlighted code blocks, figures cropped from the PDF, printed page numbers as headings, and optional audio with sentence-level timings.
+Converts a technical book (Word + PDF, or the PDF alone) into an Obsidian vault: one note per chapter, syntax-highlighted code blocks, figures cropped from the PDF, printed page numbers as headings, and optional audio with sentence-level timings.
 
 The source book files are not part of this repository, and the generated notes should stay in a private repository.
 
@@ -17,6 +17,20 @@ python convert_book.py "book.docx" "book.pdf" "output_dir"
 ```
 
 The Word file provides the text and code (monospace runs become fenced blocks, split by Java and XML structure). The PDF provides the cover, figures, and printed page numbers.
+
+Title and author come from the PDF metadata; `--title` and `--author` override them.
+
+### Books with only a PDF
+
+```
+python convert_book.py "book.pdf" "output_dir"
+```
+
+This route needs no Word file or pandoc. Word's PDF reflow merges code lines and loses YAML indentation in some books, while the PDF keeps the position of every line. The text and code are read from the PDF, and the chapters, appendix and index come from its bookmarks.
+
+It is written for the layout of Manning's "in Action" books and was checked against *Spring in Action, 6th ed.*: fonts, colors and margins decide what is a heading, listing, sidebar, table or caption (see `pdf_lines.py` and `pdf_page.py`). It needs bookmarks named `1 Title` for chapters, `Appendix…` and `index`, plus `Part 1—Title` when the book has parts. Check the output before trusting it with a differently typeset book.
+
+Use a new output folder: existing notes with the same names are overwritten.
 
 Output:
 
@@ -67,7 +81,9 @@ Cards are written in English by default. Sending uses the note types `Spring Rea
 ## Tests
 
 ```
+python -m unittest discover -s tests
 python -m unittest discover -s audiobook/tests
+python -m unittest discover -s study/tests
 
 cd obsidian-plugin/tests
 npm install

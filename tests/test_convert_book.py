@@ -41,9 +41,73 @@ class CommandLineTests(unittest.TestCase):
             Path("book.docx"), Path("book.pdf"), Path("out"), title=None, author=None
         )
 
+    def test_a_single_pdf_takes_the_pdf_route(self):
+        with mock.patch.object(convert_book, "convert_from_pdf") as pdf_route:
+            convert_book.main(["book.pdf", "out", "--title", "T", "--author", "A"])
+
+        pdf_route.assert_called_once_with(Path("book.pdf"), Path("out"), title="T", author="A")
+
     def test_other_arguments_are_rejected(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             convert_book.main(["book.epub", "out"])
+
+
+class PdfRouteTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls._folder = tempfile.TemporaryDirectory()
+        folder = Path(cls._folder.name)
+        write_book(folder / "book.pdf")
+        with contextlib.redirect_stdout(io.StringIO()):
+            convert_book.main([str(folder / "book.pdf"), str(folder / "vault")])
+        cls.notes = {path.stem: path.read_text(encoding="utf8") for path in (folder / "vault").glob("*.md")}
+        cls.cover_exists = (folder / "vault" / "imagenes" / "figuras" / "portada.png").is_file()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._folder.cleanup()
+
+    def test_one_note_per_chapter_plus_front_matter_appendix_and_index(self):
+        self.assertEqual(
+            sorted(self.notes),
+            [
+                "00 Inicio", "01 Portada y contenido", "02 Cap 01 - First steps",
+                "03 Apéndices", "04 Índice alfabético",
+            ],
+        )
+        self.assertTrue(self.cover_exists)
+        self.assertTrue(self.notes["00 Inicio"].startswith("# Imaginary Book\n\nNobody Real\n"))
+
+    def test_chapter_keeps_code_indentation_and_printed_page_numbers(self):
+        chapter = self.notes["02 Cap 01 - First steps"]
+
+        self.assertIn("```java\npublic class Greeter {\n  String greet() {\n    return \"hi\";\n  }\n}\n```", chapter)
+        self.assertIn("```yaml\nserver:\n  port: 8080\n```", chapter)
+        self.assertLess(chapter.index("###### Página 2"), chapter.index("public class Greeter"))
+        self.assertLess(chapter.index("###### Página 3"), chapter.index("server:"))
+        self.assertIn("Part 1. Basics", chapter)
+        self.assertIn("Chapter 1. First steps", chapter)
+
+    def test_front_matter_links_chapters_and_sections(self):
+        front = self.notes["01 Portada y contenido"]
+
+        self.assertIn("- [[02 Cap 01 - First steps|1. First steps]]", front)
+        self.assertIn("[[02 Cap 01 - First steps#Página 3|1.1 Settings]]", front)
+        self.assertIn("This preface was written for a test.", front)
+
+    def test_index_page_numbers_link_to_their_markers(self):
+        index = self.notes["04 Índice alfabético"]
+
+        self.assertIn(
+            "- greeter [[02 Cap 01 - First steps#Página 2|2]], [[02 Cap 01 - First steps#Página 3|3]]", index
+        )
+
+    def test_a_pdf_without_outline_is_reported(self):
+        with tempfile.TemporaryDirectory() as name:
+            write_book(Path(name) / "book.pdf", with_outline=False)
+
+            with self.assertRaises(ValueError):
+                convert_book.main([str(Path(name) / "book.pdf"), str(Path(name) / "vault")])
 
 
 if __name__ == "__main__":
