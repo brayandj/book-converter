@@ -84,8 +84,13 @@ class ChapterSplitter:
 
 
 class HomeNoteBuilder:
+    def __init__(self, title, author=""):
+        self._title = title
+        self._author = author
+
     def build(self, notes):
-        lines = ["# Spring Start Here", "", "Laurentiu Spilca", "", "## Capítulos", ""]
+        byline = [self._author, ""] if self._author else []
+        lines = [f"# {self._title}", ""] + byline + ["## Capítulos", ""]
         lines += [f"- [[{note.name}|{note.title}]]" for note in notes]
         lines += [
             "",

@@ -1,6 +1,6 @@
+import argparse
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pymupdf
@@ -23,7 +23,7 @@ SMALLCAPS_SPAN = re.compile(r'<span class="smallcaps">(.*?)</span>')
 FRONT_PAGE_IMAGES = {0: COVER_IMAGE, 2: TITLE_PAGE_IMAGE}
 
 
-def convert(source_docx, source_pdf, output_directory):
+def convert(source_docx, source_pdf, output_directory, title=None, author=None):
     output_directory.mkdir(parents=True, exist_ok=True)
     prepared_docx = output_directory / "libro_preparado.docx"
     build_preparer().prepare(source_docx, prepared_docx)
@@ -34,13 +34,22 @@ def convert(source_docx, source_pdf, output_directory):
     enriched, opener_pages = enrich_with_pdf(markdown, source_pdf, output_directory)
     colored = render_accent_spans(enriched)
     lines = Dehyphenator().apply([line for line in colored.split("\n") if not ORPHAN_PAGE_NUMBER.match(line)])
-    write_notes(lines, opener_pages, output_directory)
+    notes = ChapterSplitter().split(lines, opener_pages)
+    with pymupdf.open(source_pdf) as document:
+        home_builder = build_home(document.metadata, source_pdf, title, author)
+    write_notes(notes, home_builder, output_directory)
     markdown_path.unlink()
 
 
-def write_notes(lines, opener_pages, output_directory):
-    notes = ChapterSplitter().split(lines, opener_pages)
-    home = Note("00 Inicio", "Inicio", HomeNoteBuilder().build(notes))
+def build_home(metadata, source_pdf, title=None, author=None):
+    return HomeNoteBuilder(
+        title or metadata.get("title") or source_pdf.stem,
+        author if author is not None else metadata.get("author", ""),
+    )
+
+
+def write_notes(notes, home_builder, output_directory):
+    home = Note("00 Inicio", "Inicio", home_builder.build(notes))
     for note in [home] + NavigationAdder().add(notes):
         (output_directory / f"{note.name}.md").write_text("\n".join(note.lines), encoding="utf8")
 
@@ -91,5 +100,26 @@ def render_figures(document, figures, output_directory):
         renderer.render(figure, output_directory / figure_image_path(figure.file_label))
 
 
+def build_parser():
+    parser = argparse.ArgumentParser(
+        description="Convierte un libro en una boveda de Obsidian",
+        usage="convert_book.py libro.docx libro.pdf carpeta_salida [--title T] [--author A]",
+    )
+    parser.add_argument("paths", nargs="+", type=Path, help=argparse.SUPPRESS)
+    parser.add_argument("--title", help="titulo del libro (por defecto, el de los metadatos del PDF)")
+    parser.add_argument("--author", help="autor (por defecto, el de los metadatos del PDF)")
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    options = parser.parse_args(argv)
+    suffixes = [path.suffix.lower() for path in options.paths[:-1]]
+    if suffixes == [".docx", ".pdf"]:
+        convert(*options.paths, title=options.title, author=options.author)
+    else:
+        parser.error("se esperan libro.docx libro.pdf carpeta_salida")
+
+
 if __name__ == "__main__":
-    convert(Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]))
+    main()
