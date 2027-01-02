@@ -1,0 +1,168 @@
+"""Joins the elements of consecutive pages and writes them as Markdown with page markers."""
+
+import re
+from dataclasses import replace
+
+from figure_replacer import figure_image_path
+from page_marker_inserter import PAGE_HEADING_PREFIX
+from pdf_code import language_of, layout_code
+from pdf_inline import ParagraphText, render
+from pdf_lines import label_span_count
+from pdf_page import FLOATING, SAME_COLUMN, Element
+
+ACCENT = '<span style="color:#456882">{}</span>'
+BLOCK_START = re.compile(r"^(#{1,6}\s|[-+>]\s|\d+[.)]\s)")
+ENDS_SENTENCE = re.compile(r"[.!?:][\"”’)\]]*$")
+FULL_LINE_WIDTH = 345.0
+
+
+def continues(previous, current):
+    """Whether `current`, the first block of a page, is the rest of `previous`, the last one before it."""
+    if previous.style != current.style or previous.kind != current.kind:
+        return False
+    if previous.kind == "code":
+        return True
+    if previous.kind != "para" or current.bullet is not None or current.indented or current.extra == "note":
+        return False
+    # A paragraph that goes on keeps its column; one back at the margin after a list item does not.
+    column = previous.continuation_x - previous.margins[0]
+    if abs((current.lines[0].x0 - current.margins[0]) - column) > SAME_COLUMN:
+        return False
+    text = previous.lines[-1].text.rstrip()
+    full = previous.lines[-1].x1 - previous.margins[-1] >= FULL_LINE_WIDTH
+    return full or not ENDS_SENTENCE.search(text)
+
+
+def join_pages(pages):
+    """pages: (printed number, elements) in book order. Returns the elements and floats, merged."""
+    stream = []
+    for number, elements in pages:
+        flow = next((element for element in elements if element.kind not in FLOATING), None)
+        previous = next((element for element in reversed(stream) if element.kind not in FLOATING + ("page",)), None)
+        stream.append(Element("page", number))
+        if flow is not None and previous is not None and continues(previous, flow):
+            previous.lines += flow.lines
+            previous.margins += flow.margins
+            previous.line_pages += flow.line_pages
+            if previous.kind == "code":
+                previous.extra += flow.extra
+            elements = [element for element in elements if element is not flow]
+        stream.extend(elements)
+    return stream
+
+
+def majority_page(element):
+    """The page that holds most of the element: its marker must come before it."""
+    pages = element.line_pages or [element.page]
+    first, last = pages[0], pages[-1]
+    if first == last:
+        return first
+    return last if sum(page == last for page in pages) > len(pages) / 2 else first
+
+
+class MarkdownWriter:
+    def __init__(self, vocabulary):
+        self._text = ParagraphText(vocabulary)
+
+    def write(self, stream):
+        lines = []
+        pending = [element.page for element in stream if element.kind == "page" and element.page is not None]
+        in_sidebar = False
+        for element in stream:
+            if element.kind == "page":
+                continue
+            # A page with no block of its own (blank, or all of it merged backwards) still gets its marker.
+            page = majority_page(element)
+            if in_sidebar and element.style != "sidebar" and element.kind not in FLOATING:
+                lines += ["---", ""]
+                in_sidebar = False
+            while page is not None and pending and pending[0] <= page:
+                lines += [f"{PAGE_HEADING_PREFIX}{pending.pop(0)}", ""]
+            if element.style == "sidebar" and not in_sidebar:
+                lines += ["---", ""]
+                in_sidebar = True
+            block = self.block(element)
+            if block:
+                lines += block + [""]
+        if in_sidebar:
+            lines += ["---", ""]
+        for number in pending:
+            lines += [f"{PAGE_HEADING_PREFIX}{number}", ""]
+        return lines
+
+    def block(self, element):
+        return getattr(self, f"_{element.kind}")(element)
+
+    def _title(self, element):
+        return [f"# {ACCENT.format(element.extra)}"]
+
+    def _heading(self, element):
+        text = render([
+            ("plain" if style != "code" else style, value) for style, value in self._text.segments(element.lines)
+        ])
+        return [f"{'#' * element.level} {ACCENT.format(text)}"]
+
+    def _note(self, element):
+        first = element.lines[0]
+        count = label_span_count(first)
+        label = " ".join("".join(span.text for span in first.spans[:count]).split())
+        body = [replace(first, spans=first.spans[count:])] if first.spans[count:] else []
+        rest = self._text.markdown(body + element.lines[1:])
+        return [f"{ACCENT.format(label)} {rest}"]
+
+    def _para(self, element):
+        if element.extra == "note":
+            return self._note(element)
+        segments = self._text.segments(element.lines)
+        text = render(segments)
+        if element.bullet is not None:
+            text = render(self._without_glyph(segments))
+            return [f"{'  ' * element.bullet}- {text}"]
+        if element.list_level is not None:
+            return [f"{'  ' * (element.list_level + 1)}{text}"]
+        if BLOCK_START.match(text):
+            text = "\\" + text
+        return [text] if text else []
+
+    def _without_glyph(self, segments):
+        position = next(index for index, (_, text) in enumerate(segments) if text.strip())
+        return segments[position + 1:]
+
+    def _covers(self, element):
+        return ["**This chapter covers**"]
+
+    def _sidebar_title(self, element):
+        return [f"**{ACCENT.format(self._text.plain(element.lines))}**"]
+
+    def _listing(self, element):
+        return [f"**{self._text.markdown(element.lines)}**"]
+
+    def _annotation(self, lines):
+        segments = self._text.segments(lines)
+        return render([(style if style == "code" else "plain", text) for style, text in segments])
+
+    def _code(self, element):
+        rows = layout_code(list(zip(element.lines, element.margins)))
+        block = []
+        for annotation in element.extra:
+            block += [f"**{self._annotation(annotation)}**", ""]
+        fence = "````" if any(row.lstrip().startswith("```") for row in rows) else "```"
+        return block + [f"{fence}{language_of(rows)}"] + rows + [fence]
+
+    def _figure(self, element):
+        label = element.extra.caption.label
+        caption = self._text.markdown(element.lines)
+        return [f"![Figure {label}]({figure_image_path(label)})", "", caption]
+
+    def _table(self, element):
+        caption, rows = element.extra
+        block = [f"**{self._text.markdown(list(caption.lines))}**", ""] if caption else []
+        for position, row in enumerate(rows):
+            cells = [self._text.markdown(cell).replace("|", "\\|") if cell else "" for cell in row]
+            block.append("| " + " | ".join(cells) + " |")
+            if position == 0:
+                block.append("|" + " --- |" * len(cells))
+        return block
+
+    def _footnote(self, element):
+        return [self._text.markdown(element.lines)]

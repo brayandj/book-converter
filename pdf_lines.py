@@ -1,0 +1,165 @@
+import re
+from dataclasses import dataclass
+
+HEADER_BOTTOM = 42.0
+FOOTER_TOP_MARGIN = 72.0
+BASELINE_TOLERANCE = 2.0
+PAGE_NUMBER = re.compile(r"^(\d{1,3}|[ivxl]+)$")
+FIGURE_TEXT_COLORS = {0x242427, 0x030405, 0x221F20}
+HEADING_COLOR = 0x476B85
+NOTE_COLOR = 0x656565
+WHITE = 0xFFFFFF
+MAXIMUM_CODE_SIZE = 8.4
+NOTE_LABELS = ("NOTE", "TIP", "WARNING", "CAUTION")
+
+
+@dataclass(frozen=True)
+class Span:
+    text: str
+    font: str
+    size: float
+    color: int
+    x0: float
+    x1: float
+
+
+@dataclass(frozen=True)
+class Line:
+    x0: float
+    x1: float
+    y0: float
+    y1: float
+    baseline: float
+    spans: tuple
+
+    @property
+    def text(self):
+        return "".join(span.text for span in self.spans)
+
+    @property
+    def visible_spans(self):
+        return tuple(span for span in self.spans if span.text.strip())
+
+    @property
+    def first(self):
+        return self.visible_spans[0]
+
+
+def page_lines(page):
+    lines = []
+    for block in page.get_text("dict")["blocks"]:
+        if block["type"] != 0:
+            continue
+        for raw in block["lines"]:
+            spans = tuple(
+                Span(
+                    span["text"], span["font"].split("+")[-1], round(span["size"], 1), span["color"],
+                    span["bbox"][0], span["bbox"][2],
+                )
+                for span in raw["spans"]
+            )
+            if any(span.text.strip() for span in spans):
+                x0, y0, x1, y1 = raw["bbox"]
+                lines.append(Line(x0, x1, y0, y1, raw["spans"][0]["origin"][1], spans))
+    return lines
+
+
+def is_running_header(line):
+    return line.y1 <= HEADER_BOTTOM
+
+
+def is_footer_number(line, page_height):
+    return line.y0 > page_height - FOOTER_TOP_MARGIN and bool(PAGE_NUMBER.match(line.text.strip()))
+
+
+def is_figure_text(line):
+    return all(
+        span.font.startswith("Arial") or span.color in FIGURE_TEXT_COLORS
+        for span in line.visible_spans
+    )
+
+
+def is_code(line):
+    return all(
+        span.font in ("Courier", "Courier-Oblique") and span.size <= MAXIMUM_CODE_SIZE and span.color != NOTE_COLOR
+        or span.font == "ZapfDingbats"
+        for span in line.visible_spans
+    ) and any(span.font.startswith("Courier") for span in line.visible_spans)
+
+
+def label_span_count(line):
+    """Leading label spans of a line such as `NOTE In Cassandra...`."""
+    count = 0
+    for span in line.spans:
+        if span.text.strip() and not span.font.startswith("FranklinGothic"):
+            break
+        count += 1
+    return count
+
+
+def is_run_in_label(line):
+    rest = [span for span in line.spans[label_span_count(line):] if span.text.strip()]
+    return line.first.color == HEADING_COLOR and bool(rest) and rest[0].font.startswith("NewBaskerville")
+
+
+def classify(line):
+    first = line.first
+    text = line.text.strip()
+    if first.color == WHITE:
+        if first.font.startswith("FranklinGothic") and first.size < 8.5:
+            return "table_header"
+        return "listing_title"
+    if first.font.startswith("Humanist"):
+        return "annotation"
+    if is_figure_text(line):
+        return "figure_text"
+    if is_code(line):
+        return "code"
+    if first.font == "Courier-Bold" and first.color == NOTE_COLOR:
+        return "caption"
+    if first.font == "FranklinGothic-DemiItal" and first.color == HEADING_COLOR:
+        if text == "This chapter covers":
+            return "covers_title"
+        return "heading2" if first.size >= 11.5 else "heading3"
+    if first.font.startswith("FranklinGothic") and (
+        first.text.strip().split()[0] in NOTE_LABELS or is_run_in_label(line)
+    ):
+        return "note"
+    if first.font.startswith("FranklinGothic"):
+        return _classify_franklin(line)
+    if first.font == "NewBaskerville-Italic" and first.size >= 20:
+        return "display_title"
+    return "body"
+
+
+def _classify_franklin(line):
+    first = line.first
+    if first.color == NOTE_COLOR:
+        return "caption"
+    if first.color == HEADING_COLOR:
+        if first.size == 10.5:
+            return "sidebar_title"
+        if first.size == 10.0:
+            return "covers_item"
+        return "heading4"
+    return "sidebar" if first.size >= 9.0 else "table_cell"
+
+
+def merge_baselines(lines):
+    rows = []
+    for line in sorted(lines, key=lambda item: item.baseline):
+        if rows and abs(rows[-1][-1].baseline - line.baseline) <= BASELINE_TOLERANCE:
+            rows[-1].append(line)
+        else:
+            rows.append([line])
+    return [_merge(sorted(row, key=lambda item: item.x0)) for row in rows]
+
+
+def _merge(row):
+    if len(row) == 1:
+        return row[0]
+    return Line(
+        min(line.x0 for line in row), max(line.x1 for line in row),
+        min(line.y0 for line in row), max(line.y1 for line in row),
+        row[0].baseline, tuple(span for line in row for span in line.spans),
+    )
