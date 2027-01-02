@@ -1,6 +1,7 @@
 import re
 from dataclasses import dataclass
 
+from book_language import labels_for
 from chapter_titles import ChapterTitleParser
 from page_marker_inserter import PAGE_HEADING_PREFIX
 
@@ -19,33 +20,39 @@ class Note:
 
 
 class ChapterSplitter:
-    def __init__(self, title_parser=None):
+    def __init__(self, title_parser=None, language="es"):
         self._title_parser = title_parser or ChapterTitleParser()
+        self._labels = labels_for(language)
 
     def split(self, lines, opener_pages):
         titles = self._title_parser.parse(lines)
         page_lines = self._page_heading_lines(lines)
         starts = self._chapter_start_lines(lines, page_lines, opener_pages)
-        appendix_start = self._first_heading_line(lines, "appendix a")
+        appendix_start = self._first_heading_line(lines, "appendix")
         index_start = self._first_heading_line(lines, "index")
         boundaries = starts + [appendix_start, index_start, len(lines)]
-        notes = [Note("01 Portada y contenido", "Portada y contenido", lines[:boundaries[0]])]
+        labels = self._labels
+        notes = [Note(labels["front_file"], labels["front_title"], lines[:boundaries[0]])]
         for number, (begin, end) in enumerate(zip(starts, boundaries[1:]), start=1):
-            title = titles.get(number, f"Capítulo {number}")
-            notes.append(Note(self._chapter_file_name(number, title), f"Capítulo {number}. {title}", lines[begin:end]))
+            title = titles.get(number, labels["chapter_title"].format(number=number, title="").rstrip(". "))
+            notes.append(Note(
+                self._chapter_file_name(number, title),
+                labels["chapter_title"].format(number=number, title=title),
+                lines[begin:end],
+            ))
         count = len(notes) + 1
-        notes.append(Note(f"{count:02d} Apéndices", "Apéndices", lines[appendix_start:index_start]))
-        notes.append(Note(f"{count + 1:02d} Índice alfabético", "Índice alfabético", lines[index_start:]))
+        notes.append(Note(f"{count:02d} {labels['appendix_title']}", labels["appendix_title"], lines[appendix_start:index_start]))
+        notes.append(Note(f"{count + 1:02d} {labels['index_title']}", labels["index_title"], lines[index_start:]))
         return notes
 
     def _chapter_file_name(self, number, title):
         safe_title = FORBIDDEN_FILE_CHARACTERS.sub("", title)
-        return f"{number + 1:02d} Cap {number:02d} - {safe_title}"
+        return self._labels["chapter_file"].format(order=number + 1, number=number, title=safe_title)
 
     def _page_heading_lines(self, lines):
         pages = {}
         for index, line in enumerate(lines):
-            match = PAGE_HEADING.match(line)
+            match = re.match(r"^###### " + re.escape(self._labels["page"]) + r" (\d+)$", line)
             if match:
                 pages.setdefault(int(match.group(1)), index)
         return pages
@@ -69,13 +76,13 @@ class ChapterSplitter:
 
     def _part_heading_between(self, lines, after, before):
         for index in range(after + 1, before):
-            if lines[index].startswith("# ") and self._plain(lines[index]).lower().startswith("part "):
+            if lines[index].startswith("#") and self._plain(lines[index]).lower().startswith("part "):
                 return index
         return None
 
     def _first_heading_line(self, lines, text):
         for index, line in enumerate(lines):
-            if line.startswith("# ") and self._plain(line).lower().startswith(text):
+            if line.startswith("#") and self._plain(line).lower().startswith(text):
                 return index
         raise ValueError(f"no se encontro el encabezado '{text}'")
 
@@ -84,32 +91,33 @@ class ChapterSplitter:
 
 
 class HomeNoteBuilder:
+    def __init__(self, title, author="", language="es"):
+        self._title = title
+        self._author = author
+        self._labels = labels_for(language)
+
     def build(self, notes):
-        lines = ["# Spring Start Here", "", "Laurentiu Spilca", "", "## Capítulos", ""]
+        labels = self._labels
+        byline = [self._author, ""] if self._author else []
+        lines = [f"# {self._title}", ""] + byline + [f"## {labels['chapters']}", ""]
         lines += [f"- [[{note.name}|{note.title}]]" for note in notes]
-        lines += [
-            "",
-            "## Cómo moverte",
-            "",
-            "- Para ir a una página, busca `Página 185` en el buscador de Obsidian y abre el resultado.",
-            "- Para saltar entre secciones, usa el panel Esquema (Outline) de la nota abierta.",
-            "- Para guardar tu lugar, anota abajo el enlace de la página donde vas, con este formato: `[[Nombre de la nota#Página 185]]`.",
-            "",
-            "## Mi punto de lectura",
-            "",
-        ]
+        lines += ["", f"## {labels['how_title']}", ""] + labels["how"] + ["", f"## {labels['reading_place']}", ""]
         return lines
 
 
 class NavigationAdder:
+    def __init__(self, language="es"):
+        self._labels = labels_for(language)
+
     def add(self, notes):
+        labels = self._labels
         result = []
         for position, note in enumerate(notes):
-            links = [f"[[{HOME_NAME}|Inicio]]"]
+            links = [f"[[{labels['home_file']}|{labels['home_title']}]]"]
             if position > 0:
-                links.insert(0, f"[[{notes[position - 1].name}|← Anterior]]")
+                links.insert(0, f"[[{notes[position - 1].name}|{labels['previous']}]]")
             if position < len(notes) - 1:
-                links.append(f"[[{notes[position + 1].name}|Siguiente →]]")
+                links.append(f"[[{notes[position + 1].name}|{labels['next']}]]")
             bar = " · ".join(links)
             result.append(Note(note.name, note.title, [bar, ""] + note.lines + ["", "---", "", bar]))
         return result

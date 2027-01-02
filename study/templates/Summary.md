@@ -1,12 +1,12 @@
 ---
-tipo: resumen
-libro: {{etiqueta}}
-capitulo: {{capitulo}}
-fuente: "[[{{nota}}]]"
-tags: [resumen, libro/{{etiqueta}}]
-estado: pendiente
+type: summary
+book: {{tag}}
+chapter: {{chapter}}
+source: "[[{{note}}]]"
+tags: [summary, book/{{tag}}]
+status: pending
 ---
-# Resumen - {{capitulo}}
+# Summary - {{chapter}}
 
 Write it without looking at the chapter. Then compare with the book and fill in what was missing.
 

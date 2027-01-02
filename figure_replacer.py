@@ -8,11 +8,11 @@ HTML_TAG = re.compile(r"<[^>]+>")
 LINK_TARGET = re.compile(r"\]\([^)]*\)")
 FENCE = "```"
 CAPTION_PREFIX_LENGTH = 40
-FIGURE_FOLDER = "imagenes/figuras"
+FIGURE_FOLDER = "images/figures"
 
 
 def figure_image_path(label):
-    return f"{FIGURE_FOLDER}/figura-{label.replace('.', '-')}.png"
+    return f"{FIGURE_FOLDER}/figure-{label.replace('.', '-')}.png"
 
 
 ANCHOR_LENGTH = 40

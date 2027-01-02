@@ -7,7 +7,7 @@ TRAILING_BLOCK_ID = re.compile(r"(?<=\s)\^[A-Za-z0-9_-]+\s*$")
 BLOCK_WIKILINK = re.compile(r"\[\[[^\]|#]*#\^[^\]|]+(?:\|([^\]]*))?\]\]")
 FENCE = "```"
 FRONTMATTER_DELIMITER = "---"
-PAGE_HEADING = re.compile(r"^###### Página \d+$")
+PAGE_HEADING = re.compile(r"^###### (?:Página|Page) \d+$")
 NAVIGATION_LINE = re.compile(r"^\[\[.*\]\]( · \[\[.*\]\])*$")
 HEADING = re.compile(r"^#{1,6}\s+(.*)$")
 LIST_MARKER = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")

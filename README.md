@@ -1,6 +1,6 @@
 # book-converter
 
-Converts a technical book (Word + PDF) into an Obsidian vault: one note per chapter, syntax-highlighted code blocks, figures cropped from the PDF, printed page numbers as headings, and optional audio with sentence-level timings.
+Converts a technical book (Word + PDF, or the PDF alone) into an Obsidian vault: one note per chapter, syntax-highlighted code blocks, figures cropped from the PDF, printed page numbers as headings, and optional audio with sentence-level timings.
 
 The source book files are not part of this repository, and the generated notes should stay in a private repository.
 
@@ -18,13 +18,27 @@ python convert_book.py "book.docx" "book.pdf" "output_dir"
 
 The Word file provides the text and code (monospace runs become fenced blocks, split by Java and XML structure). The PDF provides the cover, figures, and printed page numbers.
 
+Title and author come from the PDF metadata; `--title` and `--author` override them.
+
+### Books with only a PDF
+
+```
+python convert_book.py "book.pdf" "output_dir"
+```
+
+This route needs no Word file or pandoc. Word's PDF reflow merges code lines and loses YAML indentation in some books, while the PDF keeps the position of every line. The text and code are read from the PDF, and the chapters, appendix and index come from its bookmarks.
+
+The converter reads the book's own fonts, colors and margins, so a new PDF does not need a manual layout profile (see `pdf_lines.py`, `pdf_page.py` and `pdf_style.py`). Chapter bookmarks can be `1 Title`, `Chapter 1: Title` or `Chapter 1. Title`. An appendix and an index are optional. Front pages that have no bookmark are still included. Note names and page labels follow the book's language: English books use `00 Home.md`, `01 Cover and contents.md` and `###### Page N`; Spanish books use the Spanish equivalents. Check a new book before relying on the notes, especially when a page mixes several fonts.
+
+Use a new output folder: existing notes with the same names are overwritten.
+
 Output:
 
-- `00 Inicio.md`: index with links to every note
-- `01 Portada y contenido.md`, one note per chapter, `Apéndices`, `Índice alfabético`, each with previous/next links
-- `imagenes/figuras/`: one image per figure, plus the cover pages
+- `00 Home.md` or `00 Inicio.md`: index with links to every note
+- the cover and contents note, one note per chapter, plus appendix and index notes when the book has them, each with previous and next links
+- `images/figures/`: one image per figure, plus the cover pages
 
-Page numbers are `###### Página N` headings, so they appear in the Obsidian outline and can be linked as `[[Note#Página 185]]`.
+Page numbers are `###### Page N` or `###### Página N` headings, so they appear in the Obsidian outline and can be linked from that heading.
 
 ## Audio with synchronized highlighting
 
@@ -57,9 +71,9 @@ Limits: Reading view only; highlighting needs the CSS Custom Highlight API (Chro
 Highlights in the vault become Anki cards. The card back links to the highlighted paragraph in Obsidian when that passage can be anchored, and to the page when the highlight sits in a table or the Kindle wording is not in the converted note.
 
 ```
-python study/extraer_subrayados.py "path/to/vault/Estudio"
-python study/generar_tarjetas.py generar --estudio "path/to/vault/Estudio" --capitulo 09
-python study/generar_tarjetas.py enviar --estudio "path/to/vault/Estudio" --capitulo 09
+python study/extraer_subrayados.py "path/to/vault/Study"
+python study/generar_tarjetas.py generar --estudio "path/to/vault/Study" --capitulo 09
+python study/generar_tarjetas.py enviar --estudio "path/to/vault/Study" --capitulo 09
 ```
 
 Cards are written in English by default. Sending uses the note types `Spring Reading Basic` and `Spring Reading Cloze`.
@@ -67,7 +81,9 @@ Cards are written in English by default. Sending uses the note types `Spring Rea
 ## Tests
 
 ```
+python -m unittest discover -s tests
 python -m unittest discover -s audiobook/tests
+python -m unittest discover -s study/tests
 
 cd obsidian-plugin/tests
 npm install

@@ -18,9 +18,9 @@ from urllib.parse import quote
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
-HIGHLIGHTS_FILE = "Subrayados.json"
-CARDS_FOLDER = "tarjetas"
-STATE_FILE = "estado.json"
+HIGHLIGHTS_FILE = "Highlights.json"
+CARDS_FOLDER = "cards"
+STATE_FILE = "state.json"
 PROMPT_FILE = Path(__file__).with_name("prompt_tarjetas.md")
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 ANKI_URL = "http://127.0.0.1:8765"
@@ -39,7 +39,7 @@ RETRYABLE_STATUS = (429, 500, 502, 503, 504)
 RETRIES = 4
 SAVE_RETRY_DELAYS = (0.05, 0.1, 0.2, 0.4)
 CLOZE = re.compile(r"\{\{c\d+::.+?\}\}")
-CHAPTER = re.compile(r"Cap (\d+)")
+CHAPTER = re.compile(r"(Cap|Chapter) (\d+)")
 LEADING_NUMBER = re.compile(r"^\d+\s+")
 SECTION_MARKER = re.compile(r"^## (SYSTEM|USER)\s*$", re.MULTILINE)
 SPACES = re.compile(r"\s+")
@@ -178,7 +178,7 @@ def slugify(text):
 def short_note(note):
     chapter = CHAPTER.search(note)
     if chapter:
-        return f"Cap {chapter.group(1)}"
+        return f"{chapter.group(1)} {chapter.group(2)}"
     return LEADING_NUMBER.sub("", note)[:30]
 
 
@@ -442,7 +442,7 @@ class TagBuilder:
 
     def _chapter_tag(self, note):
         chapter = CHAPTER.search(note)
-        return f"cap-{chapter.group(1)}" if chapter else slugify(LEADING_NUMBER.sub("", note))
+        return f"cap-{chapter.group(2)}" if chapter else slugify(LEADING_NUMBER.sub("", note))
 
 
 class CardValidator:
@@ -689,6 +689,12 @@ class CardFormatter:
     def code_block(self, code):
         return f'<pre><code class="language-java">{highlight_java(code)}</code></pre>'
 
+    def _page_word(self, note):
+        path = Path(self._vault) / f"{note}.md" if self._vault else None
+        if path and path.is_file() and "###### Page " in path.read_text(encoding="utf8"):
+            return "Page"
+        return "Página"
+
     def source(self, card):
         label = f"{self._book} · {short_note(card.note)}" + (f" · p. {card.page}" if card.page else "")
         safe_label = html.escape(label, quote=False)
@@ -697,7 +703,7 @@ class CardFormatter:
         if card.block:
             target = f"{card.note}#^{card.block}"
         else:
-            target = f"{card.note}#Página {card.page}" if card.page else card.note
+            target = f"{card.note}#{self._page_word(card.note)} {card.page}" if card.page else card.note
         href = f"obsidian://open?vault={quote(self._vault)}&file={quote(target)}"
         return f'<small><a href="{html.escape(href, quote=True)}">{safe_label}</a></small>'
 
@@ -808,12 +814,12 @@ def study_roots(estudio):
     estudio = Path(estudio).resolve()
     if (estudio / STATE_FILE).exists() or (estudio / CARDS_FOLDER).is_dir():
         roots = [estudio]
-        sibling_name = "Estudio_Kindle" if estudio.name == "Estudio" else "Estudio" if estudio.name == "Estudio_Kindle" else ""
+        sibling_name = "Study_Kindle" if estudio.name == "Study" else "Study" if estudio.name == "Study_Kindle" else ""
         sibling = estudio.parent / sibling_name if sibling_name else None
         if sibling and sibling.is_dir():
             roots.append(sibling)
         return roots
-    return [estudio / name for name in ("Estudio", "Estudio_Kindle") if (estudio / name).is_dir()]
+    return [estudio / name for name in ("Study", "Study_Kindle") if (estudio / name).is_dir()]
 
 
 def sent_notes(state_path):
@@ -1207,7 +1213,7 @@ def anki_arguments():
 
 def build_parser():
     study = argparse.ArgumentParser(add_help=False)
-    study.add_argument("--estudio", type=Path, required=True, help="Carpeta de estudio con Subrayados.json")
+    study.add_argument("--estudio", type=Path, required=True, help="Study folder with Highlights.json")
     parser = argparse.ArgumentParser(description="Genera tarjetas Anki desde los subrayados y las envía a AnkiConnect")
     commands = parser.add_subparsers(dest="comando", required=True)
     generate = commands.add_parser("generar", parents=[study], help="Crea tarjetas con el LLM y las deja en preparación")
@@ -1274,7 +1280,7 @@ def run_update_code(options, transport):
         raise SystemExit("Define la variable OPENAI_API_KEY y el modelo (--modelo o OPENAI_MODEL)")
     roots = study_roots(options.estudio)
     if not roots:
-        raise SystemExit("No encuentro Estudio ni Estudio_Kindle")
+        raise SystemExit("No encuentro Study ni Study_Kindle")
     vault = roots[0].parent.name
     collection = options.coleccion or default_collection()
     updater = CodeCardUpdater(

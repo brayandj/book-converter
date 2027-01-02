@@ -1,6 +1,6 @@
 ---
-tipo: moc
-tags: [moc, libro/spring-start-here]
+type: moc
+tags: [moc, book/spring-start-here]
 ---
 # MOC - {{title}}
 
